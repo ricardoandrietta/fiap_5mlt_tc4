@@ -1,0 +1,276 @@
+# 📈 LSTM Stock Price Predictor
+
+**Tech Challenge Phase 4 - FIAP ML Engineering**
+
+A deep learning solution for stock price prediction using LSTM neural networks, deployed as a RESTful API.
+
+---
+
+## 🎯 Project Overview
+
+This project implements a complete machine learning pipeline for predicting stock prices using Long Short-Term Memory (LSTM) neural networks. The solution includes:
+
+- **Data Collection**: Historical stock data from Yahoo Finance
+- **LSTM Model**: PyTorch-based neural network for time series prediction
+- **REST API**: FastAPI application serving predictions
+- **Monitoring**: Prometheus + Grafana for performance tracking
+- **MLflow**: Experiment tracking and model versioning
+
+---
+
+## 🚀 Quick Start
+
+### Prerequisites
+
+- Docker Desktop installed and running
+- Docker Compose (included with Docker Desktop)
+
+### 1. Clone and Start Services
+
+```bash
+cd fiap_5mlt_tc4
+docker-compose up --build -d
+```
+
+### 2. Train the Model
+
+Open Jupyter at http://localhost:8888 and run the `exploration.ipynb` notebook, or run:
+
+```bash
+docker-compose exec app python -c "
+from src.data_collection import collect_stock_data
+from src.preprocess import StockDataPreprocessor
+from src.train import train_model
+
+# Collect data
+df = collect_stock_data('DIS', '2018-01-01', '2024-12-31', 'data/raw/DIS_stock_data.csv')
+
+# Preprocess
+preprocessor = StockDataPreprocessor(window_size=60)
+train_data, val_data, test_data, _ = preprocessor.prepare_data(df)
+preprocessor.save('data/models/preprocessor.pkl')
+
+# Train
+X_train, y_train = train_data
+X_val, y_val = val_data
+model, history = train_model(X_train, y_train, X_val, y_val, model_save_path='data/models/lstm_model.pth')
+print('Training complete!')
+"
+```
+
+### 3. Access the API
+
+- **API**: http://localhost:8000
+- **Swagger Docs**: http://localhost:8000/docs
+- **Grafana**: http://localhost:3000 (admin/admin)
+- **Prometheus**: http://localhost:9090
+
+---
+
+## 📡 API Endpoints
+
+### Health Check
+```bash
+GET /health
+```
+
+### Model Information
+```bash
+GET /model/info
+```
+
+### Make Prediction
+```bash
+POST /predict
+Content-Type: application/json
+
+{
+    "prices": [100.5, 101.2, 99.8, ..., 105.3]  # At least 60 historical prices
+}
+```
+
+**Response:**
+```json
+{
+    "predicted_price": 106.42,
+    "input_prices_count": 60,
+    "window_size": 60,
+    "timestamp": "2024-12-16T10:30:00"
+}
+```
+
+### Prometheus Metrics
+```bash
+GET /metrics
+```
+
+---
+
+## 🏗️ Project Structure
+
+```
+fiap_5mlt_tc4/
+├── api/
+│   └── app.py                 # FastAPI application
+├── src/
+│   ├── __init__.py            # Package init with logging setup
+│   ├── data_collection.py     # Yahoo Finance data fetcher
+│   ├── preprocess.py          # Data preprocessing & scaling
+│   ├── model.py               # LSTM model architecture
+│   ├── train.py               # Training pipeline with MLflow
+│   └── evaluate.py            # Model evaluation & visualization
+├── notebooks/
+│   └── exploration.ipynb      # Interactive development notebook
+├── data/
+│   ├── raw/                   # Raw collected data
+│   ├── processed/             # Processed data & plots
+│   └── models/                # Saved models & preprocessors
+├── monitoring/
+│   ├── prometheus.yml         # Prometheus configuration
+│   └── grafana/               # Grafana dashboards
+├── tests/                     # Test files
+├── logs/                      # Application logs
+├── docker-compose.yml         # Multi-container setup
+├── Dockerfile                 # Docker image definition
+├── requirements.txt           # All dependencies
+├── requirements-api.txt       # API runtime dependencies
+└── requirements-train.txt     # Training dependencies
+```
+
+---
+
+## 🔧 Development
+
+### Local Setup (without Docker)
+
+```bash
+# Create virtual environment
+python -m venv venv
+source venv/bin/activate
+
+# Install dependencies
+pip install -r requirements.txt
+
+# Run API
+uvicorn api.app:app --reload --port 8000
+```
+
+### Docker Commands
+
+```bash
+# Start all services
+docker-compose up -d
+
+# View logs
+docker-compose logs -f app
+
+# Stop services
+docker-compose down
+
+# Rebuild after code changes
+docker-compose up --build -d
+
+# Access container shell
+docker-compose exec app bash
+```
+
+---
+
+## 📊 Model Architecture
+
+The LSTM model consists of:
+
+- **Input Layer**: Accepts sequences of stock prices
+- **LSTM Layers**: 2 stacked LSTM layers with 64 hidden units
+- **Dropout**: 20% dropout for regularization
+- **Output Layer**: Dense layer predicting next price
+
+### Hyperparameters
+
+| Parameter | Value |
+|-----------|-------|
+| Window Size | 60 days |
+| Hidden Size | 64 |
+| Num Layers | 2 |
+| Dropout | 0.2 |
+| Learning Rate | 0.001 |
+| Batch Size | 32 |
+| Early Stopping | 15 epochs patience |
+
+---
+
+## 📈 Metrics
+
+The model is evaluated using:
+
+- **MAE** (Mean Absolute Error)
+- **RMSE** (Root Mean Square Error)
+- **MAPE** (Mean Absolute Percentage Error)
+- **R²** (Coefficient of Determination)
+
+---
+
+## 🔍 Monitoring
+
+### Prometheus Metrics
+
+- `http_requests_total` - Total HTTP requests
+- `http_request_duration_seconds` - Request latency
+- `predictions_total` - Total predictions made
+- `prediction_duration_seconds` - Prediction latency
+- `model_loaded` - Model load status
+
+### Grafana Dashboard
+
+Access Grafana at http://localhost:3000 with credentials `admin/admin`.
+
+Pre-configured dashboards include:
+- API Request Rate
+- Prediction Latency
+- Error Rate
+- System Resources
+
+---
+
+## 🧪 Testing
+
+```bash
+# Run tests
+docker-compose exec app pytest tests/
+
+# Run with coverage
+docker-compose exec app pytest --cov=src --cov=api tests/
+```
+
+---
+
+## 📚 Technologies
+
+| Component | Technology |
+|-----------|------------|
+| Deep Learning | PyTorch 2.0 |
+| API Framework | FastAPI |
+| Data Processing | Pandas, NumPy, Scikit-learn |
+| Experiment Tracking | MLflow |
+| Visualization | Matplotlib, Seaborn, Plotly |
+| Data Source | yfinance |
+| Monitoring | Prometheus + Grafana |
+| Containerization | Docker + Docker Compose |
+
+---
+
+## 📝 License
+
+This project is developed as part of FIAP ML Engineering Tech Challenge Phase 4.
+
+---
+
+## 👥 Authors
+
+FIAP - Tech Challenge Phase 4 Team
+
+---
+
+## ⚠️ Disclaimer
+
+This project is for educational purposes only. Stock price predictions should not be used as financial advice. Financial markets are inherently unpredictable, and past performance does not guarantee future results.

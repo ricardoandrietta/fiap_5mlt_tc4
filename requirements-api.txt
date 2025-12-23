@@ -1,0 +1,21 @@
+# Minimal runtime deps for the FastAPI inference service
+fastapi==0.103.0
+uvicorn[standard]==0.23.2
+pydantic==2.1.1
+
+# Data / preprocessing (keep aligned with training pipeline)
+numpy==1.24.3
+pandas==2.0.3
+scikit-learn==1.3.0
+
+# Model runtime
+torch==2.0.1
+
+# Observability
+prometheus-client==0.17.1
+loguru==0.7.0
+
+# Utilities
+python-dotenv==1.0.0
+
+
