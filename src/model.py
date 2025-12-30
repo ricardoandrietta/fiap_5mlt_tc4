@@ -5,7 +5,7 @@ This module defines the LSTM neural network architecture for stock price predict
 """
 
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
 import torch
 import torch.nn as nn
@@ -137,7 +137,7 @@ class LSTMStockPredictor(nn.Module):
 
 def save_model(
     model: LSTMStockPredictor,
-    path: str | Path,
+    path: Union[str, Path],
     config: Optional[dict] = None,
 ) -> Path:
     """
@@ -167,7 +167,7 @@ def save_model(
 
 
 def load_model(
-    path: str | Path,
+    path: Union[str, Path],
     device: Optional[torch.device] = None,
 ) -> tuple[LSTMStockPredictor, dict]:
     """
@@ -196,7 +196,7 @@ def load_model(
 
 def export_to_torchscript(
     model: LSTMStockPredictor,
-    path: str | Path,
+    path: Union[str, Path],
     example_input: Optional[torch.Tensor] = None,
 ) -> Path:
     """

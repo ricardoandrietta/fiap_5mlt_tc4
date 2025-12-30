@@ -12,7 +12,8 @@ This project implements a complete machine learning pipeline for predicting stoc
 
 - **Data Collection**: Historical stock data from Yahoo Finance
 - **LSTM Model**: PyTorch-based neural network for time series prediction
-- **REST API**: FastAPI application serving predictions
+- **REST API**: FastAPI application with Swagger docs for predictions and training
+- **Model Training**: API endpoints for training new models with progress monitoring
 - **Monitoring**: Prometheus + Grafana for performance tracking
 - **MLflow**: Experiment tracking and model versioning
 
@@ -34,7 +35,36 @@ docker-compose up --build -d
 
 ### 2. Train the Model
 
-Open Jupyter at http://localhost:8888 and run the `exploration.ipynb` notebook, or run:
+**Option A: Use the Training API (Recommended)**
+
+Use the REST API to train models with full monitoring and Swagger documentation:
+
+```bash
+# Train a model using the API
+curl -X POST "http://localhost:8000/training/start" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "symbol": "DIS",
+    "start_date": "2018-01-01",
+    "end_date": "2024-12-31",
+    "window_size": 60,
+    "hidden_size": 64,
+    "num_layers": 2,
+    "dropout": 0.2,
+    "learning_rate": 0.001,
+    "epochs": 100,
+    "batch_size": 32,
+    "early_stopping_patience": 10
+  }'
+```
+
+**Option B: Use the Jupyter Notebook**
+
+Open Jupyter at http://localhost:8888 and run the `exploration.ipynb` notebook.
+
+**Option C: Direct Python Script**
+
+Run training directly via Python:
 
 ```bash
 docker-compose exec app python -c "
@@ -99,10 +129,127 @@ Content-Type: application/json
 }
 ```
 
+### Stock Information
+```bash
+GET /stock/{symbol}/info
+```
+
+Returns basic information about a stock symbol and data availability.
+
+**Example:**
+```bash
+GET /stock/AAPL/info
+```
+
+**Response:**
+```json
+{
+    "symbol": "AAPL",
+    "name": "Apple Inc.",
+    "sector": "Technology",
+    "industry": "Consumer Electronics",
+    "currency": "USD",
+    "exchange": "NMS",
+    "data_available": true,
+    "data_points": 1512
+}
+```
+
+### Training Status
+```bash
+GET /training/status
+```
+
+Check the status of any ongoing training job.
+
+**Response:**
+```json
+{
+    "status": "training",
+    "progress": 65.5,
+    "current_epoch": 66,
+    "total_epochs": 100,
+    "best_val_loss": 0.000234,
+    "train_loss": 0.000189,
+    "val_loss": 0.000245,
+    "timestamp": "2024-12-16T10:30:00"
+}
+```
+
+### Start Training
+```bash
+POST /training/start
+Content-Type: application/json
+
+{
+    "symbol": "DIS",
+    "start_date": "2018-01-01",
+    "end_date": "2024-12-31",
+    "window_size": 60,
+    "hidden_size": 64,
+    "num_layers": 2,
+    "dropout": 0.2,
+    "learning_rate": 0.001,
+    "epochs": 100,
+    "batch_size": 32,
+    "early_stopping_patience": 10
+}
+```
+
+**Parameters:**
+- `symbol`: Stock ticker symbol
+- `start_date`: Start date (YYYY-MM-DD)
+- `end_date`: End date (YYYY-MM-DD)
+- `window_size`: Historical window size (10-365)
+- `hidden_size`: LSTM hidden units (32-512)
+- `num_layers`: Number of LSTM layers (1-4)
+- `dropout`: Dropout rate (0.0-0.5)
+- `learning_rate`: Learning rate (0.0001-0.1)
+- `epochs`: Max training epochs (10-1000)
+- `batch_size`: Training batch size (8-256)
+- `early_stopping_patience`: Early stopping patience (5-50)
+
+**Response:**
+```json
+{
+    "success": true,
+    "message": "Model trained successfully for DIS",
+    "model_saved": true,
+    "preprocessor_saved": true,
+    "data_stats": {
+        "total_samples": 1512,
+        "training_samples": 908,
+        "validation_samples": 181,
+        "test_samples": 181,
+        "features": 1,
+        "window_size": 60
+    },
+    "training_history": {
+        "train_loss": [0.045, 0.023, 0.012, ...],
+        "val_loss": [0.034, 0.018, 0.009, ...],
+        "best_epoch": 87
+    },
+    "model_configuration": {
+        "input_size": 1,
+        "hidden_size": 64,
+        "num_layers": 2,
+        "dropout": 0.2
+    },
+    "training_duration": 45.67,
+    "timestamp": "2024-12-16T10:30:00"
+}
+```
+
 ### Prometheus Metrics
 ```bash
 GET /metrics
 ```
+
+Additional training metrics available:
+- `training_jobs_total` - Total training jobs initiated
+- `training_duration_seconds` - Training job duration
+- `training_success_total` - Successful training jobs
+- `training_failure_total` - Failed training jobs
 
 ---
 

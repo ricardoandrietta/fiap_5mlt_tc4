@@ -11,6 +11,7 @@ __version__ = "1.0.0"
 import logging
 from loguru import logger
 import sys
+from typing import Optional
 
 # Configure loguru to intercept standard logging
 class InterceptHandler(logging.Handler):
@@ -32,7 +33,7 @@ class InterceptHandler(logging.Handler):
         logger.opt(depth=depth, exception=record.exc_info).log(level, record.getMessage())
 
 
-def setup_logging(log_level: str = "INFO", log_file: str | None = None) -> None:
+def setup_logging(log_level: str = "INFO", log_file: Optional[str] = None) -> None:
     """
     Configure logging for the application.
     

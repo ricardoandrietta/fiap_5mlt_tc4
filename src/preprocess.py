@@ -6,7 +6,7 @@ This module handles data cleaning, normalization, and preparation for LSTM train
 
 import pickle
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Union
 
 import numpy as np
 import pandas as pd
@@ -23,7 +23,7 @@ class StockDataPreprocessor:
     
     def __init__(
         self,
-        feature_columns: list[str] | None = None,
+        feature_columns: Optional[list[str]] = None,
         target_column: str = "Close",
         window_size: int = 60,
         train_ratio: float = 0.7,
@@ -280,7 +280,7 @@ class StockDataPreprocessor:
         
         return train_data, val_data, test_data, df_clean
     
-    def save(self, path: str | Path) -> Path:
+    def save(self, path: Union[str, Path]) -> Path:
         """
         Save the preprocessor state (scalers) to disk.
         
@@ -311,7 +311,7 @@ class StockDataPreprocessor:
         return path
     
     @classmethod
-    def load(cls, path: str | Path) -> "StockDataPreprocessor":
+    def load(cls, path: Union[str, Path]) -> "StockDataPreprocessor":
         """
         Load a preprocessor from disk.
         

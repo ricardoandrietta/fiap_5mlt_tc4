@@ -6,7 +6,7 @@ This module handles the training pipeline for the LSTM model with MLflow trackin
 
 import os
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
 import mlflow
 import numpy as np
@@ -159,7 +159,7 @@ class StockModelTrainer:
         epochs: int = 100,
         batch_size: int = 32,
         early_stopping_patience: int = 10,
-        model_save_path: Optional[str | Path] = None,
+        model_save_path: Optional[Union[str, Path]] = None,
     ) -> dict:
         """
         Full training loop with MLflow tracking.
@@ -308,7 +308,7 @@ def train_model(
     y_val: np.ndarray,
     model_config: Optional[dict] = None,
     training_config: Optional[dict] = None,
-    model_save_path: Optional[str | Path] = None,
+    model_save_path: Optional[Union[str, Path]] = None,
 ) -> tuple[LSTMStockPredictor, dict]:
     """
     Convenience function to train a model.

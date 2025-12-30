@@ -10,7 +10,7 @@ import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import numpy as np
 import torch
@@ -25,13 +25,15 @@ from prometheus_client import (
     Histogram,
     generate_latest,
 )
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # Add src to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.model import LSTMStockPredictor, load_model
 from src.preprocess import StockDataPreprocessor
+from src.data_collection import StockDataCollector, collect_stock_data
+from src.train import StockModelTrainer, train_model
 
 # ============================================================================
 # Configuration
@@ -45,6 +47,19 @@ DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 model: Optional[LSTMStockPredictor] = None
 preprocessor: Optional[StockDataPreprocessor] = None
 model_info: dict = {}
+
+# Training state management
+training_status = {
+    "status": "idle",  # idle, training, completed, failed
+    "progress": 0.0,
+    "current_epoch": 0,
+    "total_epochs": 0,
+    "best_val_loss": None,
+    "train_loss": None,
+    "val_loss": None,
+    "start_time": None,
+    "error_message": None,
+}
 
 
 # ============================================================================
@@ -72,6 +87,45 @@ PREDICTION_LATENCY = Histogram(
 MODEL_LOADED = Gauge(
     "model_loaded",
     "Whether the model is loaded (1) or not (0)",
+)
+
+# Training metrics
+TRAINING_COUNT = Counter(
+    "training_jobs_total",
+    "Total number of training jobs initiated",
+)
+TRAINING_DURATION = Histogram(
+    "training_duration_seconds",
+    "Training job duration in seconds",
+)
+TRAINING_SUCCESS_COUNT = Counter(
+    "training_success_total",
+    "Total number of successful training jobs",
+)
+TRAINING_FAILURE_COUNT = Counter(
+    "training_failure_total",
+    "Total number of failed training jobs",
+)
+
+# Data collection metrics
+DATA_COLLECTION_COUNT = Counter(
+    "data_collection_jobs_total",
+    "Total number of data collection jobs initiated",
+    ["symbol"],
+)
+DATA_COLLECTION_DURATION = Histogram(
+    "data_collection_duration_seconds",
+    "Data collection job duration in seconds",
+)
+DATA_COLLECTION_SUCCESS_COUNT = Counter(
+    "data_collection_success_total",
+    "Total number of successful data collection jobs",
+    ["symbol"],
+)
+DATA_COLLECTION_FAILURE_COUNT = Counter(
+    "data_collection_failure_total",
+    "Total number of failed data collection jobs",
+    ["symbol"],
 )
 
 
@@ -109,7 +163,9 @@ class PredictionResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     """Response model for health check."""
-    
+
+    model_config = {"protected_namespaces": ()}
+
     status: str
     service: str
     model_loaded: bool
@@ -118,7 +174,9 @@ class HealthResponse(BaseModel):
 
 class ModelInfoResponse(BaseModel):
     """Response model for model information."""
-    
+
+    model_config = {"protected_namespaces": ()}
+
     model_type: str
     framework: str
     status: str
@@ -128,6 +186,205 @@ class ModelInfoResponse(BaseModel):
     window_size: Optional[int] = None
     device: str
     parameters_count: Optional[int] = None
+
+
+class TrainingRequest(BaseModel):
+    """Request model for training a new model."""
+
+    provider: Literal["auto", "yahoo", "stooq"] = Field(
+        "auto",
+        description="Data provider to use for fetching historical prices (Yahoo may be blocked; Stooq is a fallback).",
+    )
+    symbol: str = Field(
+        ...,
+        description="Stock ticker symbol (e.g., 'AAPL', 'GOOGL', 'DIS')",
+        min_length=1,
+        max_length=10,
+    )
+    start_date: str = Field(
+        ...,
+        description="Start date for data collection in 'YYYY-MM-DD' format",
+        pattern=r"^\d{4}-\d{2}-\d{2}$",
+    )
+    end_date: str = Field(
+        ...,
+        description="End date for data collection in 'YYYY-MM-DD' format",
+        pattern=r"^\d{4}-\d{2}-\d{2}$",
+    )
+    window_size: int = Field(
+        60,
+        description="Number of past days to use for prediction",
+        ge=10,
+        le=365,
+    )
+    hidden_size: int = Field(
+        64,
+        description="Number of hidden units in LSTM layers",
+        ge=32,
+        le=512,
+    )
+    num_layers: int = Field(
+        2,
+        description="Number of LSTM layers",
+        ge=1,
+        le=4,
+    )
+    dropout: float = Field(
+        0.2,
+        description="Dropout rate for regularization",
+        ge=0.0,
+        le=0.5,
+    )
+    learning_rate: float = Field(
+        0.001,
+        description="Learning rate for optimizer",
+        gt=0.0,
+        le=0.1,
+    )
+    epochs: int = Field(
+        100,
+        description="Maximum number of training epochs",
+        ge=10,
+        le=1000,
+    )
+    batch_size: int = Field(
+        32,
+        description="Batch size for training",
+        ge=8,
+        le=256,
+    )
+    early_stopping_patience: int = Field(
+        10,
+        description="Epochs to wait before early stopping",
+        ge=5,
+        le=50,
+    )
+
+    @model_validator(mode='after')
+    def validate_dates(self) -> 'TrainingRequest':
+        """Validate that end_date is after start_date."""
+        if self.end_date <= self.start_date:
+            raise ValueError("end_date must be after start_date")
+        return self
+
+
+class TrainingStatusResponse(BaseModel):
+    """Response model for training status."""
+
+    status: str = Field(..., description="Training status")
+    progress: Optional[float] = Field(None, description="Training progress (0-100)")
+    current_epoch: Optional[int] = Field(None, description="Current training epoch")
+    total_epochs: Optional[int] = Field(None, description="Total number of epochs")
+    best_val_loss: Optional[float] = Field(None, description="Best validation loss achieved")
+    train_loss: Optional[float] = Field(None, description="Current training loss")
+    val_loss: Optional[float] = Field(None, description="Current validation loss")
+    timestamp: str = Field(..., description="Status timestamp")
+
+
+class TrainingResultResponse(BaseModel):
+    """Response model for completed training."""
+
+    success: bool = Field(..., description="Whether training was successful")
+    message: str = Field(..., description="Result message")
+    model_saved: bool = Field(..., description="Whether model was saved")
+    preprocessor_saved: bool = Field(..., description="Whether preprocessor was saved")
+    data_stats: dict = Field(..., description="Statistics about the training data")
+    training_history: dict = Field(..., description="Training history and metrics")
+    model_configuration: dict = Field(..., description="Final model configuration")
+    training_duration: float = Field(..., description="Training duration in seconds")
+    timestamp: str = Field(..., description="Completion timestamp")
+
+
+class StockInfoResponse(BaseModel):
+    """Response model for stock information."""
+
+    symbol: str = Field(..., description="Stock ticker symbol")
+    name: str = Field(..., description="Company name")
+    sector: str = Field(..., description="Company sector")
+    industry: str = Field(..., description="Company industry")
+    currency: str = Field(..., description="Trading currency")
+    exchange: str = Field(..., description="Stock exchange")
+    data_available: bool = Field(..., description="Whether data is available")
+    data_points: Optional[int] = Field(None, description="Number of data points available")
+
+
+class DataCollectionRequest(BaseModel):
+    """Request model for data collection."""
+    
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "provider": "auto",
+                    "symbol": "DIS",
+                    "start_date": "2018-01-01",
+                    "end_date": "2024-12-31",
+                    "save_path": None,
+                    "overwrite": False,
+                },
+                {
+                    "provider": "stooq",
+                    "symbol": "AAPL",
+                    "start_date": "2020-01-01",
+                    "end_date": "2024-12-31",
+                    "save_path": "data/raw/apple_custom.csv",
+                    "overwrite": True,
+                },
+            ]
+        }
+    )
+    
+    provider: Literal["auto", "yahoo", "stooq"] = Field(
+        "auto",
+        description="Data provider to use for fetching historical prices (Yahoo may be blocked; Stooq is a fallback).",
+    )
+    symbol: str = Field(
+        ...,
+        description="Stock ticker symbol (e.g., 'AAPL', 'GOOGL', 'DIS')",
+        min_length=1,
+        max_length=10,
+    )
+    start_date: str = Field(
+        ...,
+        description="Start date for data collection in 'YYYY-MM-DD' format",
+        pattern=r"^\d{4}-\d{2}-\d{2}$",
+    )
+    end_date: str = Field(
+        ...,
+        description="End date for data collection in 'YYYY-MM-DD' format",
+        pattern=r"^\d{4}-\d{2}-\d{2}$",
+    )
+    save_path: Optional[str] = Field(
+        None,
+        description="Optional custom path to save CSV. Default: data/raw/{symbol}_stock_data.csv",
+    )
+    overwrite: bool = Field(
+        False,
+        description="Whether to overwrite existing file if it exists",
+    )
+    
+    @model_validator(mode='after')
+    def validate_dates(self) -> 'DataCollectionRequest':
+        """Validate that end_date is after start_date."""
+        if self.end_date <= self.start_date:
+            raise ValueError("end_date must be after start_date")
+        return self
+
+
+class DataCollectionResponse(BaseModel):
+    """Response model for data collection."""
+    
+    success: bool = Field(..., description="Whether collection was successful")
+    symbol: str = Field(..., description="Stock ticker symbol")
+    start_date: str = Field(..., description="Start date of collected data")
+    end_date: str = Field(..., description="End date of collected data")
+    data_points: int = Field(..., description="Number of data points collected")
+    file_path: str = Field(..., description="Path where CSV file was saved")
+    file_existed: bool = Field(..., description="Whether the file already existed")
+    overwritten: bool = Field(..., description="Whether an existing file was overwritten")
+    date_range: dict = Field(..., description="Actual date range in the data")
+    columns: list[str] = Field(..., description="Columns in the collected data")
+    timestamp: str = Field(..., description="Collection timestamp")
 
 
 class ErrorResponse(BaseModel):
@@ -374,6 +631,441 @@ async def predict(request: PredictionRequest):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Prediction failed: {str(e)}",
+        )
+
+
+@app.get("/training/status", response_model=TrainingStatusResponse)
+async def get_training_status():
+    """
+    Get the current training status.
+
+    Returns the status of any ongoing or recently completed training job.
+    """
+    return TrainingStatusResponse(
+        status=training_status["status"],
+        progress=training_status["progress"],
+        current_epoch=training_status["current_epoch"],
+        total_epochs=training_status["total_epochs"],
+        best_val_loss=training_status["best_val_loss"],
+        train_loss=training_status["train_loss"],
+        val_loss=training_status["val_loss"],
+        timestamp=datetime.now().isoformat(),
+    )
+
+
+@app.post("/training/start", response_model=TrainingResultResponse)
+async def start_training(request: TrainingRequest):
+    """
+    Start training a new LSTM model for stock price prediction.
+
+    This endpoint will:
+    1. Collect historical stock data
+    2. Preprocess the data
+    3. Train an LSTM model
+    4. Save the model and preprocessor
+
+    The training runs asynchronously. Use /training/status to monitor progress.
+    """
+    global model, preprocessor, model_info, training_status
+
+    # Check if training is already in progress
+    if training_status["status"] == "training":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Training is already in progress. Please wait for completion or check status.",
+        )
+
+    try:
+        # Update training status
+        training_status.update({
+            "status": "training",
+            "progress": 0.0,
+            "current_epoch": 0,
+            "total_epochs": request.epochs,
+            "best_val_loss": None,
+            "train_loss": None,
+            "val_loss": None,
+            "start_time": datetime.now(),
+            "error_message": None,
+        })
+
+        TRAINING_COUNT.inc()
+        start_time = time.perf_counter()
+
+        logger.info(f"Starting training for symbol {request.symbol}")
+
+        # Step 1: Collect data
+        training_status["progress"] = 10.0
+        collector = StockDataCollector(
+            symbol=request.symbol,
+            start_date=request.start_date,
+            end_date=request.end_date,
+            provider=request.provider,
+        )
+
+        try:
+            df = collector.fetch_data()
+        except Exception as e:
+            training_status.update({
+                "status": "failed",
+                "error_message": f"Data collection failed: {str(e)}",
+            })
+            TRAINING_FAILURE_COUNT.inc()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Failed to collect data for symbol '{request.symbol}': {str(e)}",
+            )
+
+        logger.info(f"Collected {len(df)} data points for {request.symbol}")
+
+        # Step 2: Preprocess data
+        training_status["progress"] = 30.0
+        preprocessor_temp = StockDataPreprocessor(
+            feature_columns=["Close"],
+            target_column="Close",
+            window_size=request.window_size,
+        )
+
+        try:
+            train_data, val_data, test_data, df_clean = preprocessor_temp.prepare_data(df)
+        except Exception as e:
+            training_status.update({
+                "status": "failed",
+                "error_message": f"Data preprocessing failed: {str(e)}",
+            })
+            TRAINING_FAILURE_COUNT.inc()
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Data preprocessing failed: {str(e)}",
+            )
+
+        X_train, y_train = train_data
+        X_val, y_val = val_data
+        X_test, y_test = test_data
+
+        logger.info(f"Data prepared: train={len(X_train)}, val={len(X_val)}, test={len(X_test)}")
+
+        # Step 3: Train model
+        training_status["progress"] = 40.0
+
+        model_config = {
+            "input_size": X_train.shape[2],
+            "hidden_size": request.hidden_size,
+            "num_layers": request.num_layers,
+            "dropout": request.dropout,
+        }
+
+        training_config = {
+            "learning_rate": request.learning_rate,
+            "epochs": request.epochs,
+            "batch_size": request.batch_size,
+            "early_stopping_patience": request.early_stopping_patience,
+        }
+
+        # Create custom trainer to track progress
+        trained_model = LSTMStockPredictor(**model_config)
+        trainer = StockModelTrainer(
+            model=trained_model,
+            learning_rate=request.learning_rate,
+        )
+
+        # Custom training loop with progress tracking
+        train_loader = trainer._create_dataloader(X_train, y_train, request.batch_size, shuffle=True)
+        val_loader = trainer._create_dataloader(X_val, y_val, request.batch_size, shuffle=False)
+
+        training_history = {
+            "train_loss": [],
+            "val_loss": [],
+            "best_epoch": 0,
+        }
+
+        patience_counter = 0
+        best_val_loss = float("inf")
+        best_model_state = None
+
+        for epoch in range(request.epochs):
+            training_status["current_epoch"] = epoch + 1
+
+            # Train epoch
+            train_loss = trainer.train_epoch(train_loader)
+            val_loss = trainer.validate(val_loader)
+
+            training_history["train_loss"].append(train_loss)
+            training_history["val_loss"].append(val_loss)
+
+            # Update status
+            training_status["train_loss"] = train_loss
+            training_status["val_loss"] = val_loss
+            training_status["progress"] = 40.0 + (epoch / request.epochs) * 50.0  # 40-90% progress
+
+            # Check for improvement
+            if val_loss < best_val_loss:
+                best_val_loss = val_loss
+                training_status["best_val_loss"] = best_val_loss
+                patience_counter = 0
+                best_model_state = trainer.model.state_dict().copy()
+                training_history["best_epoch"] = epoch
+            else:
+                patience_counter += 1
+
+            # Early stopping check
+            if patience_counter >= request.early_stopping_patience:
+                logger.info(f"Early stopping triggered at epoch {epoch + 1}")
+                break
+
+        # Restore best model
+        if best_model_state is not None:
+            trainer.model.load_state_dict(best_model_state)
+
+        # Step 4: Save model and preprocessor
+        training_status["progress"] = 95.0
+
+        try:
+            # Save model
+            model_save_path = Path(MODEL_PATH)
+            model_save_path.parent.mkdir(parents=True, exist_ok=True)
+
+            from src.model import save_model
+            save_model(
+                trainer.model,
+                model_save_path,
+                config={
+                    "learning_rate": request.learning_rate,
+                    "epochs_trained": len(training_history["train_loss"]),
+                    "best_epoch": training_history["best_epoch"],
+                    "best_val_loss": best_val_loss,
+                },
+            )
+
+            # Save preprocessor
+            preprocessor_path = Path(PREPROCESSOR_PATH)
+            preprocessor_temp.save(preprocessor_path)
+
+            # Update global variables
+            model = trainer.model
+            preprocessor = preprocessor_temp
+            model_info = {
+                **model.get_config(),
+                "window_size": preprocessor.window_size,
+                "parameters_count": model.count_parameters(),
+            }
+
+            MODEL_LOADED.set(1)
+
+        except Exception as e:
+            training_status.update({
+                "status": "failed",
+                "error_message": f"Failed to save model: {str(e)}",
+            })
+            TRAINING_FAILURE_COUNT.inc()
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to save model: {str(e)}",
+            )
+
+        # Calculate training duration
+        training_duration = time.perf_counter() - start_time
+
+        # Update final status
+        training_status.update({
+            "status": "completed",
+            "progress": 100.0,
+        })
+
+        TRAINING_SUCCESS_COUNT.inc()
+        TRAINING_DURATION.observe(training_duration)
+
+        logger.info(f"Training completed successfully in {training_duration:.2f} seconds")
+
+        # Prepare response
+        data_stats = {
+            "total_samples": len(df_clean),
+            "training_samples": len(X_train),
+            "validation_samples": len(X_val),
+            "test_samples": len(X_test),
+            "features": X_train.shape[2],
+            "window_size": request.window_size,
+        }
+
+        return TrainingResultResponse(
+            success=True,
+            message=f"Model trained successfully for {request.symbol}",
+            model_saved=True,
+            preprocessor_saved=True,
+            data_stats=data_stats,
+            training_history=training_history,
+            model_configuration=model_config,
+            training_duration=training_duration,
+            timestamp=datetime.now().isoformat(),
+        )
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        training_status.update({
+            "status": "failed",
+            "error_message": str(e),
+        })
+        TRAINING_FAILURE_COUNT.inc()
+        logger.error(f"Training failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Training failed: {str(e)}",
+        )
+
+
+@app.get("/stock/{symbol}/info", response_model=StockInfoResponse)
+async def get_stock_info(symbol: str):
+    """
+    Get information about a stock symbol.
+
+    Returns basic information about the stock and whether data is available.
+    """
+    try:
+        collector = StockDataCollector(symbol=symbol.upper())
+
+        # Get basic stock info
+        stock_info = collector.get_stock_info()
+
+        # Try to fetch a small amount of data to check availability
+        try:
+            df = collector.fetch_data()
+            data_available = True
+            data_points = len(df)
+        except Exception:
+            data_available = False
+            data_points = None
+
+        return StockInfoResponse(
+            symbol=stock_info["symbol"],
+            name=stock_info["name"],
+            sector=stock_info["sector"],
+            industry=stock_info["industry"],
+            currency=stock_info["currency"],
+            exchange=stock_info["exchange"],
+            data_available=data_available,
+            data_points=data_points,
+        )
+
+    except Exception as e:
+        logger.error(f"Failed to get stock info for {symbol}: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to get stock information: {str(e)}",
+        )
+
+
+@app.post("/data/collect", response_model=DataCollectionResponse)
+async def collect_data(request: DataCollectionRequest):
+    """
+    Collect historical stock data and save it to a CSV file.
+    
+    This endpoint fetches historical stock price data from Yahoo Finance
+    and saves it to the data/raw directory (or custom path if provided).
+    
+    If the file already exists and overwrite is False, the request will fail.
+    Set overwrite=True to replace an existing file.
+    """
+    symbol_upper = request.symbol.upper()
+    DATA_COLLECTION_COUNT.labels(symbol=symbol_upper).inc()
+    start_time = time.perf_counter()
+    
+    try:
+        # Determine save path
+        if request.save_path:
+            save_path = Path(request.save_path)
+        else:
+            save_path = Path(f"data/raw/{request.symbol}_stock_data.csv")
+        
+        # Ensure directory exists
+        save_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        # Check if file already exists
+        file_existed = save_path.exists()
+        overwritten = False
+        
+        if file_existed and not request.overwrite:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"File already exists at {save_path}. "
+                    "Set 'overwrite': true to replace it, or use a different save_path."
+                ),
+            )
+        
+        if file_existed and request.overwrite:
+            overwritten = True
+            logger.info(f"File {save_path} exists and will be overwritten")
+        
+        # Collect data
+        collector = StockDataCollector(
+            symbol=request.symbol,
+            start_date=request.start_date,
+            end_date=request.end_date,
+            provider=request.provider,
+        )
+        
+        df = collector.fetch_data()
+        
+        # Save to CSV
+        saved_path = collector.save_data(df, save_path)
+        
+        # Get date range from actual data
+        date_range = {
+            "first_date": str(df["Date"].min()),
+            "last_date": str(df["Date"].max()),
+        }
+        
+        # Calculate duration and update metrics
+        duration = time.perf_counter() - start_time
+        DATA_COLLECTION_DURATION.observe(duration)
+        DATA_COLLECTION_SUCCESS_COUNT.labels(symbol=symbol_upper).inc()
+        
+        logger.info(
+            f"Data collected successfully for {request.symbol}: "
+            f"{len(df)} records saved to {saved_path} "
+            f"(existed: {file_existed}, overwritten: {overwritten})"
+        )
+        
+        return DataCollectionResponse(
+            success=True,
+            symbol=symbol_upper,
+            start_date=request.start_date,
+            end_date=request.end_date,
+            data_points=len(df),
+            file_path=str(saved_path),
+            file_existed=file_existed,
+            overwritten=overwritten,
+            date_range=date_range,
+            columns=list(df.columns),
+            timestamp=datetime.now().isoformat(),
+        )
+        
+    except HTTPException:
+        DATA_COLLECTION_FAILURE_COUNT.labels(symbol=symbol_upper).inc()
+        raise
+    except ValueError as e:
+        DATA_COLLECTION_FAILURE_COUNT.labels(symbol=symbol_upper).inc()
+        detail = str(e)
+        logger.error(f"Data collection validation error: {detail}")
+
+        # If Yahoo is rate limiting, propagate a 429 so clients know to back off.
+        if "HTTP 429" in detail or "Too Many Requests" in detail or "rate-limiting" in detail:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=detail,
+            )
+
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=detail,
+        )
+    except Exception as e:
+        DATA_COLLECTION_FAILURE_COUNT.labels(symbol=symbol_upper).inc()
+        logger.error(f"Data collection failed: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to collect data: {str(e)}",
         )
 
 

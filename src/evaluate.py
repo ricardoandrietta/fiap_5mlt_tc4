@@ -5,7 +5,7 @@ This module handles evaluation metrics and visualization for the LSTM model.
 """
 
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -65,7 +65,7 @@ def plot_predictions(
     y_pred: np.ndarray,
     dates: Optional[pd.DatetimeIndex] = None,
     title: str = "Stock Price Prediction vs Actual",
-    save_path: Optional[str | Path] = None,
+    save_path: Optional[Union[str, Path]] = None,
 ) -> plt.Figure:
     """
     Plot predictions against actual values.
@@ -112,7 +112,7 @@ def plot_predictions(
 
 def plot_training_history(
     history: dict,
-    save_path: Optional[str | Path] = None,
+    save_path: Optional[Union[str, Path]] = None,
 ) -> plt.Figure:
     """
     Plot training and validation loss curves.
@@ -158,7 +158,7 @@ def plot_training_history(
 def plot_residuals(
     y_true: np.ndarray,
     y_pred: np.ndarray,
-    save_path: Optional[str | Path] = None,
+    save_path: Optional[Union[str, Path]] = None,
 ) -> plt.Figure:
     """
     Plot residual analysis.
@@ -220,7 +220,7 @@ def evaluate_model(
     y_test: np.ndarray,
     preprocessor,
     dates: Optional[pd.DatetimeIndex] = None,
-    output_dir: Optional[str | Path] = None,
+    output_dir: Optional[Union[str, Path]] = None,
 ) -> dict:
     """
     Complete model evaluation with metrics and visualizations.
