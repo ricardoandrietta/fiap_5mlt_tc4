@@ -179,7 +179,7 @@ projeto/
 │   ├── preprocess.py        # Pré-processamento
 │   ├── model.py             # Definição do modelo LSTM
 │   ├── train.py             # Script de treinamento
-│   └── evaluate.py          # Avaliação do modelo
+│       └── evaluate.py      # Avaliação do modelo
 │
 ├── api/
 │   ├── app.py              # Aplicação Flask/FastAPI

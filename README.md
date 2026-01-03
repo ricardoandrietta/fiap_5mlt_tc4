@@ -69,8 +69,9 @@ Run training directly via Python:
 ```bash
 docker-compose exec app python -c "
 from src.data_collection import collect_stock_data
-from src.preprocess import StockDataPreprocessor
-from src.train import train_model
+from src.preprocessing.legacy import StockDataPreprocessor
+from src.models import LSTMStockPredictor
+from src.training import StockModelTrainer, TrainingConfig
 
 # Collect data
 df = collect_stock_data('DIS', '2018-01-01', '2024-12-31', 'data/raw/DIS_stock_data.csv')
@@ -83,8 +84,17 @@ preprocessor.save('data/models/preprocessor.pkl')
 # Train
 X_train, y_train = train_data
 X_val, y_val = val_data
-model, history = train_model(X_train, y_train, X_val, y_val, model_save_path='data/models/lstm_model.pth')
-print('Training complete!')
+
+# Create model
+model = LSTMStockPredictor(input_size=X_train.shape[2], hidden_size=64, num_layers=2, dropout=0.2)
+
+# Create trainer with configuration
+config = TrainingConfig(epochs=100, batch_size=32)
+trainer = StockModelTrainer(model=model, config=config)
+
+# Train the model
+result = trainer.train(X_train, y_train, X_val, y_val, model_save_path='data/models/lstm_model.pth')
+print(f'Training complete! Best val loss: {result.best_val_loss:.6f}')
 "
 ```
 
@@ -265,7 +275,7 @@ fiap_5mlt_tc4/
 │   ├── preprocess.py          # Data preprocessing & scaling
 │   ├── model.py               # LSTM model architecture
 │   ├── train.py               # Training pipeline with MLflow
-│   └── evaluate.py            # Model evaluation & visualization
+│       └── evaluate.py        # Model evaluation & visualization
 ├── notebooks/
 │   └── exploration.ipynb      # Interactive development notebook
 ├── data/
@@ -388,6 +398,17 @@ docker-compose exec app pytest tests/
 # Run with coverage
 docker-compose exec app pytest --cov=src --cov=api tests/
 ```
+
+### What is covered
+
+- **Data collection (Stage 1)**: Unit tests for `src/data_collection.py` covering Stooq CSV parsing, date filtering/sorting, provider routing, auto-fallback behavior, and `save_data()` output.
+- **Training loop (Stage 2)**: Unit tests for `src/train.py` covering dataloader shapes/dtypes, parameter updates during training, training history contract, early stopping, and best-checkpoint restore behavior.
+
+### Notes
+
+- **Offline by default**: tests mock network calls (no live Yahoo/Stooq requests).
+- **Isolated MLflow runs**: tests use a temporary local MLflow file store (per test run) so artifacts do not pollute your repo.
+- **Best checkpoint restore**: the trainer snapshots the best model weights using deep-cloned tensors (not a shallow `state_dict().copy()`), ensuring the “restore best model” step is correct.
 
 ---
 

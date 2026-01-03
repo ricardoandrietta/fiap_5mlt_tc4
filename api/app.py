@@ -30,10 +30,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 # Add src to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from src.model import LSTMStockPredictor, load_model
-from src.preprocess import StockDataPreprocessor
+from src.models import LSTMStockPredictor, load_model
+from src.preprocessing.legacy import StockDataPreprocessor
 from src.data_collection import StockDataCollector, collect_stock_data
-from src.train import StockModelTrainer, train_model
+from src.training import StockModelTrainer, MLflowTracker
 
 # ============================================================================
 # Configuration
@@ -234,6 +234,10 @@ class TrainingRequest(BaseModel):
         description="Dropout rate for regularization",
         ge=0.0,
         le=0.5,
+    )
+    activation: Optional[str] = Field(
+        None,
+        description="Activation function for output layer. Options: 'sigmoid', 'relu', 'tanh', 'leaky_relu', 'elu', 'selu', 'gelu', 'softplus', or None for linear",
     )
     learning_rate: float = Field(
         0.001,
@@ -753,6 +757,7 @@ async def start_training(request: TrainingRequest):
             "hidden_size": request.hidden_size,
             "num_layers": request.num_layers,
             "dropout": request.dropout,
+            "activation": request.activation,
         }
 
         training_config = {
@@ -803,7 +808,13 @@ async def start_training(request: TrainingRequest):
                 best_val_loss = val_loss
                 training_status["best_val_loss"] = best_val_loss
                 patience_counter = 0
-                best_model_state = trainer.model.state_dict().copy()
+                # IMPORTANT: state_dict().copy() is a shallow copy of the dict.
+                # The tensors inside will be mutated by subsequent training steps,
+                # which breaks "restore best model" semantics.
+                best_model_state = {
+                    k: v.detach().clone()
+                    for k, v in trainer.model.state_dict().items()
+                }
                 training_history["best_epoch"] = epoch
             else:
                 patience_counter += 1
