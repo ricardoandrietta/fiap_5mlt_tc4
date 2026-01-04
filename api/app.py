@@ -14,7 +14,7 @@ from typing import Literal, Optional
 
 import numpy as np
 import torch
-from fastapi import FastAPI, HTTPException, status
+from fastapi import BackgroundTasks, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from loguru import logger
@@ -323,6 +323,14 @@ class TrainingStatusResponse(BaseModel):
     train_loss: Optional[float] = Field(None, description="Current training loss")
     val_loss: Optional[float] = Field(None, description="Current validation loss")
     timestamp: str = Field(..., description="Status timestamp")
+
+
+class TrainingStartResponse(BaseModel):
+    """Response model for starting training."""
+
+    success: bool = Field(..., description="Whether training was started successfully")
+    message: str = Field(..., description="Status message")
+    training_id: str = Field(..., description="Unique identifier for this training run")
 
 
 class TrainingResultResponse(BaseModel):
@@ -697,26 +705,12 @@ async def get_training_status():
     )
 
 
-@app.post("/training/start", response_model=TrainingResultResponse)
-async def start_training(request: TrainingRequest):
-    """
-    Start training a new LSTM model for stock price prediction.
-
-    This endpoint will:
-    1. Collect historical stock data
-    2. Preprocess the data
-    3. Train an LSTM model
-    4. Save the model and preprocessor
-
-    """
-    global model, preprocessor, model_info, training_status
-
-    # Check if training is already in progress
-    if training_status["status"] == "training":
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Training is already in progress. Please wait for completion or check status.",
-        )
+def run_training_background(
+    request: TrainingRequest,
+    training_status: dict
+):
+    """Run training in background and update status."""
+    global model, preprocessor, model_info
 
     try:
         # Update training status
@@ -735,7 +729,7 @@ async def start_training(request: TrainingRequest):
         TRAINING_COUNT.inc()
         start_time = time.perf_counter()
 
-        logger.info(f"Starting training for symbol {request.symbol}")
+        logger.info(f"Starting background training for symbol {request.symbol}")
 
         # Step 1: Collect data
         training_status["progress"] = 10.0
@@ -754,10 +748,7 @@ async def start_training(request: TrainingRequest):
                 "error_message": f"Data collection failed: {str(e)}",
             })
             TRAINING_FAILURE_COUNT.inc()
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Failed to collect data for symbol '{request.symbol}': {str(e)}",
-            )
+            return
 
         logger.info(f"Collected {len(df)} data points for {request.symbol}")
 
@@ -778,10 +769,7 @@ async def start_training(request: TrainingRequest):
                 "error_message": f"Data preprocessing failed: {str(e)}",
             })
             TRAINING_FAILURE_COUNT.inc()
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Data preprocessing failed: {str(e)}",
-            )
+            return
 
         X_train, y_train = train_data
         X_val, y_val = val_data
@@ -913,10 +901,7 @@ async def start_training(request: TrainingRequest):
                 "error_message": f"Failed to save model: {str(e)}",
             })
             TRAINING_FAILURE_COUNT.inc()
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to save model: {str(e)}",
-            )
+            return
 
         # Calculate training duration
         training_duration = time.perf_counter() - start_time
@@ -930,43 +915,49 @@ async def start_training(request: TrainingRequest):
         TRAINING_SUCCESS_COUNT.inc()
         TRAINING_DURATION.observe(training_duration)
 
-        logger.info(f"Training completed successfully in {training_duration:.2f} seconds")
-
-        # Prepare response
-        data_stats = {
-            "total_samples": len(df_clean),
-            "training_samples": len(X_train),
-            "validation_samples": len(X_val),
-            "test_samples": len(X_test),
-            "features": X_train.shape[2],
-            "window_size": request.window_size,
-        }
-
-        return TrainingResultResponse(
-            success=True,
-            message=f"Model trained successfully for {request.symbol}",
-            model_saved=True,
-            preprocessor_saved=True,
-            data_stats=data_stats,
-            training_history=training_history,
-            model_configuration=model_config,
-            training_duration=training_duration,
-            timestamp=datetime.now().isoformat(),
+        logger.info(
+            f"Background training completed for {request.symbol} in {training_duration:.2f}s. "
+            f"Best val loss: {best_val_loss:.6f}"
         )
 
-    except HTTPException:
-        raise
     except Exception as e:
+        logger.error(f"Background training failed: {e}")
         training_status.update({
             "status": "failed",
             "error_message": str(e),
         })
         TRAINING_FAILURE_COUNT.inc()
-        logger.error(f"Training failed: {e}")
+
+
+@app.post("/training/start", response_model=TrainingStartResponse)
+async def start_training(
+    request: TrainingRequest,
+    background_tasks: BackgroundTasks
+):
+    """
+    Start training a new LSTM model for stock price prediction asynchronously.
+
+    This endpoint will start training in the background and return immediately.
+    Use GET /training/status to monitor progress.
+    """
+    global training_status
+
+    # Check if training is already in progress
+    if training_status["status"] == "training":
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Training failed: {str(e)}",
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Training is already in progress. Please wait for completion or check status.",
         )
+
+    # Start training in background
+    background_tasks.add_task(run_training_background, request, training_status)
+
+    # Return immediately
+    return TrainingStartResponse(
+        success=True,
+        message=f"Training started for symbol {request.symbol}. Monitor progress with GET /training/status.",
+        training_id=f"{request.symbol}_{datetime.now().strftime('%Y%m%d_%H%M%S')}",
+    )
 
 
 @app.get("/stock/{symbol}/info", response_model=StockInfoResponse)
