@@ -69,19 +69,22 @@ Run training directly via Python:
 
 ```bash
 docker-compose exec app python -c "
-from src.data_collection import collect_stock_data
-from src.preprocessing import StockDataPreprocessor
+from src.data_collection.collector import StockDataCollector
+from src.preprocessing import ModularStockDataPreprocessor, PreprocessingConfig
 from src.models import LSTMStockPredictor
 from src.training import StockModelTrainer, TrainingConfig
 
 # Collect data
-df = collect_stock_data('DIS', '2018-01-01', '2024-12-31', 'data/raw/DIS_stock_data.csv')
+collector = StockDataCollector(symbol='DIS', start_date='2018-01-01', end_date='2024-12-31')
+df = collector.fetch_or_load_data(save_path='data/raw/DIS_stock_data.csv')
 
 # Preprocess
-from src.preprocessing import PreprocessingConfig
-config = PreprocessingConfig()
-config.sequence.window_size = 60
-preprocessor = StockDataPreprocessor(config)
+config = PreprocessingConfig(
+    feature_columns=['Close'],
+    target_column='Close',
+    sequence_window_size=60
+)
+preprocessor = ModularStockDataPreprocessor(config)
 train_data, val_data, test_data, _, _ = preprocessor.prepare_data(df)
 preprocessor.save('data/models/preprocessor.pkl')
 
@@ -93,8 +96,8 @@ X_val, y_val = val_data
 model = LSTMStockPredictor(input_size=X_train.shape[2], hidden_size=64, num_layers=2, dropout=0.2)
 
 # Create trainer with configuration
-config = TrainingConfig(epochs=100, batch_size=32)
-trainer = StockModelTrainer(model=model, config=config)
+training_config = TrainingConfig(epochs=100, batch_size=32)
+trainer = StockModelTrainer(model=model, config=training_config)
 
 # Train the model
 result = trainer.train(X_train, y_train, X_val, y_val, model_save_path='data/models/lstm_model.pth')
@@ -173,6 +176,64 @@ GET /stock/AAPL/info
     "exchange": "NMS",
     "data_available": true,
     "data_points": 1512
+}
+```
+
+### Data Collection
+```bash
+POST /data/collect
+Content-Type: application/json
+
+{
+    "provider": "auto",
+    "symbol": "AAPL",
+    "start_date": "2018-01-01",
+    "end_date": "2024-12-31",
+    "save_path": null,
+    "overwrite": false
+}
+```
+
+Collect historical stock data and save it to a CSV file. This endpoint fetches data from Yahoo Finance (or Stooq as fallback) and saves it for future use.
+
+**Parameters:**
+
+**Required:**
+- `symbol`: Stock ticker symbol (e.g., 'AAPL', 'GOOGL', 'DIS')
+- `start_date`: Start date for data collection in 'YYYY-MM-DD' format
+- `end_date`: End date for data collection in 'YYYY-MM-DD' format
+
+**Optional (with defaults):**
+- `provider`: Data provider ('auto', 'yahoo', 'stooq') - default: 'auto'
+- `save_path`: Custom path for CSV file (defaults to data/raw/{symbol}_stock_data.csv) - default: null
+- `overwrite`: Whether to overwrite existing CSV file - default: false
+
+**Example:**
+```bash
+curl -X POST "http://localhost:8000/data/collect" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "symbol": "AAPL",
+    "start_date": "2018-01-01",
+    "end_date": "2024-12-31"
+  }'
+```
+
+**Response:**
+```json
+{
+    "success": true,
+    "message": "Data collected successfully for AAPL",
+    "data": {
+        "symbol": "AAPL",
+        "start_date": "2018-01-01",
+        "end_date": "2024-12-31",
+        "data_points": 1512,
+        "columns": ["Date", "Open", "High", "Low", "Close", "Volume"],
+        "save_path": "data/raw/AAPL_stock_data.csv"
+    },
+    "collection_time": 2.34,
+    "timestamp": "2024-12-16T10:30:00"
 }
 ```
 
@@ -332,31 +393,92 @@ Additional training metrics available:
 ```
 fiap_5mlt_tc4/
 ├── api/
-│   └── app.py                 # FastAPI application
-├── src/
-│   ├── __init__.py            # Package init with logging setup
-│   ├── data_collection.py     # Yahoo Finance data fetcher
-│   ├── preprocess.py          # Data preprocessing & scaling
-│   ├── model.py               # LSTM model architecture
-│   ├── train.py               # Training pipeline with MLflow
-│       └── evaluate.py        # Model evaluation & visualization
+│   └── app.py                    # FastAPI application with all endpoints
+├── src/                          # Main source code (modular architecture)
+│   ├── __init__.py               # Package initialization with logging
+│   ├── data_collection/          # Data collection module
+│   │   ├── __init__.py
+│   │   ├── cache.py              # Data caching functionality
+│   │   ├── collector.py          # Main data collection orchestrator
+│   │   ├── config.py             # Configuration classes
+│   │   ├── dto.py                # Data transfer objects
+│   │   └── providers/            # Data provider implementations
+│   │       ├── __init__.py
+│   │       ├── base.py           # Base provider interface
+│   │       ├── stooq_adapter.py  # Stooq data provider
+│   │       └── yahoo_adapter.py  # Yahoo Finance provider
+│   ├── models/                   # Neural network models
+│   │   ├── __init__.py
+│   │   ├── base.py               # Base model classes
+│   │   ├── lstm.py               # LSTM model implementation
+│   │   └── utils.py              # Model utilities
+│   ├── preprocessing/            # Data preprocessing pipeline
+│   │   ├── __init__.py
+│   │   ├── config.py             # Preprocessing configuration
+│   │   ├── data_cleaning.py      # Data cleaning utilities
+│   │   ├── preprocessor.py       # Main preprocessor class
+│   │   ├── scaling.py            # Feature scaling
+│   │   ├── sequence_creation.py  # Sequence generation
+│   │   └── validation.py         # Data validation
+│   └── training/                 # Training pipeline and utilities
+│       ├── __init__.py
+│       ├── callbacks/            # Training callbacks
+│       │   ├── __init__.py
+│       │   ├── base.py           # Base callback interface
+│       │   ├── checkpoint.py     # Model checkpointing
+│       │   ├── early_stopping.py # Early stopping callback
+│       │   └── progress.py       # Progress tracking
+│       ├── config.py             # Training configuration
+│       ├── dto.py                # Training data objects
+│       ├── evaluate.py           # Model evaluation utilities
+│       ├── model_registry.py     # Model registry functionality
+│       ├── trackers/             # Experiment tracking
+│       │   ├── __init__.py
+│       │   ├── base.py           # Base tracker interface
+│       │   ├── mlflow_tracker.py # MLflow tracking
+│       │   └── noop_tracker.py   # No-op tracker for testing
+│       └── trainer.py            # Main training orchestrator
 ├── notebooks/
-│   └── exploration.ipynb      # Interactive development notebook
-├── data/
-│   ├── raw/                   # Raw collected data
-│   ├── processed/             # Processed data & plots
-│   └── models/                # Saved models & preprocessors
-├── monitoring/
-│   ├── prometheus.yml         # Prometheus configuration
-│   └── grafana/               # Grafana dashboards
-├── tests/                     # Test files
-├── logs/                      # Application logs
-├── docker-compose.yml         # Multi-container setup
-├── Dockerfile                 # Docker image definition
-├── requirements.txt           # All dependencies
-├── requirements-api.txt       # API runtime dependencies
-└── requirements-train.txt     # Training dependencies
+│   └── exploration.ipynb         # Interactive development notebook
+├── data/                         # Data directory
+│   ├── cache/                    # Cached processed data (parquet files)
+│   ├── models/                   # Saved models and preprocessors
+│   ├── processed/                # Intermediate processed data
+│   └── raw/                      # Raw collected CSV data
+├── monitoring/                   # Monitoring and observability
+│   ├── grafana/
+│   │   ├── dashboards/
+│   │   │   └── dashboard.yml     # Grafana dashboard configuration
+│   │   └── datasources/
+│   │       └── prometheus.yml    # Prometheus datasource config
+│   └── prometheus.yml            # Prometheus configuration
+├── tests/                        # Test suite
+│   ├── conftest.py               # Test configuration and fixtures
+│   └── unit/                     # Unit tests
+│       ├── test_data_collection.py
+│       ├── test_models.py
+│       ├── test_preprocessing.py
+│       └── test_training.py
+├── logs/                         # Application logs
+├── CONTRIBUTING.md               # Contribution guidelines
+├── SECURITY.md                   # Security policy and guidelines
+├── pytest.ini                    # Pytest configuration
+├── docker-compose.yml            # Multi-container setup
+├── Dockerfile                    # Docker image definition
+├── requirements.txt              # All dependencies
+├── requirements-api.txt          # API runtime dependencies
+└── requirements-train.txt        # Training dependencies
 ```
+
+---
+
+## 📚 Additional Documentation
+
+- **[LICENSE](LICENSE)** - Project license information
+- **[CONTRIBUTING.md](CONTRIBUTING.md)** - Contribution guidelines, development workflow, and coding standards
+- **[SECURITY.md](SECURITY.md)** - Security policy, vulnerability reporting, and security considerations
+- **[pytest.ini](pytest.ini)** - Pytest configuration for testing
+
 
 ---
 
@@ -461,18 +583,53 @@ docker-compose exec app pytest tests/
 
 # Run with coverage
 docker-compose exec app pytest --cov=src --cov=api tests/
+
+# Run specific test modules
+docker-compose exec app pytest tests/unit/test_data_collection.py
+docker-compose exec app pytest tests/unit/test_models.py
+docker-compose exec app pytest tests/unit/test_preprocessing.py
+docker-compose exec app pytest tests/unit/test_training.py
 ```
 
-### What is covered
+### Test Coverage
 
-- **Data collection (Stage 1)**: Unit tests for `src/data_collection.py` covering Stooq CSV parsing, date filtering/sorting, provider routing, auto-fallback behavior, and `save_data()` output.
-- **Training loop (Stage 2)**: Unit tests for `src/train.py` covering dataloader shapes/dtypes, parameter updates during training, training history contract, early stopping, and best-checkpoint restore behavior.
+The test suite covers all modular components with comprehensive unit tests:
 
-### Notes
+- **Data Collection (`tests/unit/test_data_collection.py`)**: Tests for `src/data_collection/` module covering:
+  - Stooq and Yahoo Finance provider adapters
+  - Stock data collector functionality
+  - CSV parsing, date filtering, and sorting
+  - Provider routing and auto-fallback behavior
+  - Data caching and save operations
 
-- **Offline by default**: tests mock network calls (no live Yahoo/Stooq requests).
-- **Isolated MLflow runs**: tests use a temporary local MLflow file store (per test run) so artifacts do not pollute your repo.
-- **Best checkpoint restore**: the trainer snapshots the best model weights using deep-cloned tensors (not a shallow `state_dict().copy()`), ensuring the “restore best model” step is correct.
+- **Models (`tests/unit/test_models.py`)**: Tests for `src/models/` module covering:
+  - LSTMStockPredictor initialization and forward pass
+  - Different activation functions (sigmoid, relu, tanh, etc.)
+  - Model configuration and parameter validation
+  - Model utilities (save/load/export to TorchScript)
+  - Model registry functionality
+
+- **Preprocessing (`tests/unit/test_preprocessing.py`)**: Tests for `src/preprocessing/` module covering:
+  - Modular data preprocessor pipeline
+  - Data cleaning (outlier detection, missing values)
+  - Feature scaling (MinMax, Standard, Robust scalers)
+  - Sequence creation and windowing
+  - Data validation and quality checks
+
+- **Training (`tests/unit/test_training.py`)**: Tests for `src/training/` module covering:
+  - Training loop and parameter updates
+  - DataLoader shapes and data types
+  - Training configuration and callbacks
+  - Early stopping and model checkpointing
+  - MLflow and experiment tracking integration
+
+### Test Design Principles
+
+- **Offline by default**: All network calls are mocked (no live Yahoo/Stooq requests)
+- **Isolated MLflow runs**: Tests use temporary local MLflow stores to avoid polluting your repository
+- **Comprehensive coverage**: Tests verify both happy paths and edge cases
+- **Modular testing**: Each module is tested independently with proper mocking
+- **Deep validation**: Ensures model weights are properly restored using deep-cloned tensors
 
 ---
 
@@ -493,14 +650,15 @@ docker-compose exec app pytest --cov=src --cov=api tests/
 
 ## 📝 License
 
+This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+
 This project is developed as part of FIAP ML Engineering Tech Challenge Phase 4.
 
 ---
 
 ## 👥 Authors
 
-Ricardo Mendes
-Rodrigo Zanel
+Ricardo Mendes & Rodrigo Zanel
 
 ---
 
