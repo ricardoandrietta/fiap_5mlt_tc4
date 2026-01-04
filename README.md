@@ -10,10 +10,10 @@ A deep learning solution for stock price prediction using LSTM neural networks, 
 
 This project implements a complete machine learning pipeline for predicting stock prices using Long Short-Term Memory (LSTM) neural networks. The solution includes:
 
-- **Data Collection**: Historical stock data from Yahoo Finance
+- **Data Collection**: Historical stock data from Yahoo Finance with intelligent CSV caching
 - **LSTM Model**: PyTorch-based neural network for time series prediction
 - **REST API**: FastAPI application with Swagger docs for predictions and training
-- **Model Training**: API endpoints for training new models with progress monitoring
+- **Model Training**: API endpoints for training new models with progress monitoring and smart data reuse
 - **Monitoring**: Prometheus + Grafana for performance tracking
 - **MLflow**: Experiment tracking and model versioning
 
@@ -37,7 +37,7 @@ docker-compose up --build -d
 
 **Option A: Use the Training API (Recommended)**
 
-Use the REST API to train models with full monitoring and Swagger documentation:
+Use the REST API to train models with full monitoring, Swagger documentation, and intelligent data reuse:
 
 ```bash
 # Train a model using the API
@@ -217,6 +217,8 @@ Content-Type: application/json
 }
 ```
 
+**Smart Data Loading**: The training endpoint automatically checks for existing CSV files at `data/raw/{symbol}_stock_data.csv` before fetching from providers. If a CSV exists and covers the requested date range, it loads the data instantly instead of making API calls. If no suitable CSV exists, it fetches fresh data from Yahoo Finance (or Stooq as fallback) and saves it to CSV for future reuse.
+
 **Minimal Example (Required fields only):**
 ```bash
 curl -X POST "http://localhost:8000/training/start" \
@@ -225,6 +227,19 @@ curl -X POST "http://localhost:8000/training/start" \
     "symbol": "AAPL",
     "start_date": "2018-01-01",
     "end_date": "2024-12-31"
+  }'
+```
+
+**Example with Custom Data Path:**
+```bash
+curl -X POST "http://localhost:8000/training/start" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "symbol": "DIS",
+    "start_date": "2018-01-01",
+    "end_date": "2024-12-31",
+    "save_path": "data/experiments/training_run_2024.csv",
+    "overwrite": true
   }'
 ```
 
@@ -246,6 +261,8 @@ curl -X POST "http://localhost:8000/training/start" \
 - `epochs`: Maximum training epochs (10-1000) - default: 100
 - `batch_size`: Training batch size (8-256) - default: 32
 - `early_stopping_patience`: Epochs to wait before early stopping (5-50) - default: 10
+- `save_path`: Custom path for CSV data file (defaults to data/raw/{symbol}_stock_data.csv) - default: null
+- `overwrite`: Whether to overwrite existing CSV file when saving newly fetched data - default: false
 
 **Response:**
 ```json
@@ -277,6 +294,25 @@ curl -X POST "http://localhost:8000/training/start" \
     "timestamp": "2024-12-16T10:30:00"
 }
 ```
+
+## ⚠️ Current Limitations
+
+### Single Model Storage
+The current system only supports **one trained model at a time**. Each training run overwrites the existing model files:
+
+- Model: `data/models/lstm_model.pth`
+- Preprocessor: `data/models/preprocessor.pkl`
+
+**Impact**: Training with a different stock symbol (e.g., DIS) will overwrite the previously trained model (e.g., AAPL). The API will then use the most recently trained model for all predictions, regardless of the stock symbol.
+
+### Suggested Improvements
+To properly support multiple stock symbols, the system should be enhanced with:
+
+1. **Symbol-specific model storage**: Include the stock symbol in filenames (e.g., `lstm_model_AAPL.pth`, `lstm_model_DIS.pth`)
+
+2. **Model registry**: Implement a registry system to manage multiple models for different stocks
+
+3. **Symbol-aware predictions**: Allow the prediction API to specify which model's symbol to use for predictions
 
 ### Prometheus Metrics
 ```bash

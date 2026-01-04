@@ -226,6 +226,8 @@ class TrainingRequest(BaseModel):
                     "epochs": 100,
                     "batch_size": 32,
                     "early_stopping_patience": 10,
+                    "save_path": None,
+                    "overwrite": False,
                 }
             ]
         }
@@ -302,6 +304,14 @@ class TrainingRequest(BaseModel):
         description="Epochs to wait before early stopping",
         ge=5,
         le=50,
+    )
+    save_path: Optional[str] = Field(
+        None,
+        description="Optional custom path to save CSV data. Default: data/raw/{symbol}_stock_data.csv",
+    )
+    overwrite: bool = Field(
+        False,
+        description="Whether to overwrite existing CSV file when saving newly fetched data",
     )
 
     @model_validator(mode='after')
@@ -741,7 +751,10 @@ def run_training_background(
         )
 
         try:
-            df = collector.fetch_data()
+            df = collector.fetch_or_load_data(
+                save_path=request.save_path,
+                overwrite=request.overwrite
+            )
         except Exception as e:
             training_status.update({
                 "status": "failed",

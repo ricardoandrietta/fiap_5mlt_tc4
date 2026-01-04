@@ -1,5 +1,6 @@
 import os
 import random
+import warnings
 
 import numpy as np
 import pytest
@@ -16,6 +17,38 @@ def set_seeds():
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
+
+
+@pytest.fixture(autouse=True, scope="session")
+def suppress_third_party_warnings():
+    """
+    Suppress warnings from third-party libraries that we can't control.
+    These warnings are not related to our code quality.
+    """
+    # Suppress all deprecation warnings from third-party libraries
+    warnings.filterwarnings("ignore", category=DeprecationWarning)
+
+    # Suppress specific Pydantic warnings
+    warnings.filterwarnings("ignore", message=".*Pydantic.*deprecated.*")
+    warnings.filterwarnings("ignore", message=".*Support for class-based.*config.*deprecated.*")
+
+    # Suppress TorchScript tracer warnings during model export tests
+    warnings.filterwarnings("ignore", category=UserWarning, message=".*Converting a tensor to a Python boolean.*")
+    try:
+        # Try to suppress TracerWarning if it exists
+        import torch
+        warnings.filterwarnings("ignore", message=".*TracerWarning.*")
+    except ImportError:
+        pass
+
+    # Suppress urllib3 SSL warnings
+    warnings.filterwarnings("ignore", message=".*urllib3 v2 only supports OpenSSL.*")
+
+    # Suppress pkg_resources warnings
+    warnings.filterwarnings("ignore", message=".*pkg_resources is deprecated.*")
+
+    # Suppress mpl_toolkits namespace warnings
+    warnings.filterwarnings("ignore", message=".*Deprecated call to.*pkg_resources.*declare_namespace.*")
 
 
 @pytest.fixture(autouse=True)
