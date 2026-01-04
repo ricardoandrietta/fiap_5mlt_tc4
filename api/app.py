@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.models import LSTMStockPredictor, load_model
-from src.preprocessing import StockDataPreprocessor, PreprocessingConfig
+from src.preprocessing import ModularStockDataPreprocessor, PreprocessingConfig
 from src.data_collection import StockDataCollector, collect_stock_data
 from src.training import StockModelTrainer, MLflowTracker
 from src.training.config import TrainingConfig, OptimizerConfig
@@ -46,7 +46,7 @@ DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 # Global model and preprocessor instances
 model: Optional[LSTMStockPredictor] = None
-preprocessor: Optional[StockDataPreprocessor] = None
+preprocessor: Optional[ModularStockDataPreprocessor] = None
 model_info: dict = {}
 
 # Training state management
@@ -454,7 +454,7 @@ async def lifespan(app: FastAPI):
     try:
         if Path(MODEL_PATH).exists() and Path(PREPROCESSOR_PATH).exists():
             model, additional_config = load_model(MODEL_PATH, DEVICE)
-            preprocessor = StockDataPreprocessor.load(PREPROCESSOR_PATH)
+            preprocessor = ModularStockDataPreprocessor.load(PREPROCESSOR_PATH)
 
             model_info = {
                 **model.get_config(),
@@ -768,7 +768,7 @@ async def start_training(request: TrainingRequest):
             target_column="Close",
         )
         preprocessor_config.sequence.window_size = request.window_size
-        preprocessor_temp = StockDataPreprocessor(preprocessor_config)
+        preprocessor_temp = ModularStockDataPreprocessor(preprocessor_config)
 
         try:
             train_data, val_data, test_data, df_clean, preprocessing_stats = preprocessor_temp.prepare_data(df)

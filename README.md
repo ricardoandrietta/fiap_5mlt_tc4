@@ -217,19 +217,35 @@ Content-Type: application/json
 }
 ```
 
+**Minimal Example (Required fields only):**
+```bash
+curl -X POST "http://localhost:8000/training/start" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "symbol": "AAPL",
+    "start_date": "2018-01-01",
+    "end_date": "2024-12-31"
+  }'
+```
+
 **Parameters:**
-- `symbol`: Stock ticker symbol
-- `start_date`: Start date (YYYY-MM-DD)
-- `end_date`: End date (YYYY-MM-DD)
-- `window_size`: Historical window size (10-365)
-- `hidden_size`: LSTM hidden units (32-512)
-- `num_layers`: Number of LSTM layers (1-4)
-- `dropout`: Dropout rate (0.0-0.5)
-- `activation`: Output activation function ('sigmoid', 'relu', 'tanh', 'leaky_relu', 'elu', 'selu', 'gelu', 'softplus', or null for linear activation)
-- `learning_rate`: Learning rate (0.0001-0.1)
-- `epochs`: Max training epochs (10-1000)
-- `batch_size`: Training batch size (8-256)
-- `early_stopping_patience`: Early stopping patience (5-50)
+
+**Required:**
+- `symbol`: Stock ticker symbol (e.g., 'AAPL', 'GOOGL', 'DIS')
+- `start_date`: Start date for data collection in 'YYYY-MM-DD' format
+- `end_date`: End date for data collection in 'YYYY-MM-DD' format
+
+**Optional (with defaults):**
+- `provider`: Data provider ('auto', 'yahoo', 'stooq') - default: 'auto'
+- `window_size`: Historical window size in days (10-365) - default: 60
+- `hidden_size`: LSTM hidden units (32-512) - default: 64
+- `num_layers`: Number of LSTM layers (1-4) - default: 2
+- `dropout`: Dropout rate for regularization (0.0-0.5) - default: 0.2
+- `activation`: Output activation function ('sigmoid', 'relu', 'tanh', 'leaky_relu', 'elu', 'selu', 'gelu', 'softplus', or null for linear) - default: null
+- `learning_rate`: Learning rate for optimizer (0.0001-0.1) - default: 0.001
+- `epochs`: Maximum training epochs (10-1000) - default: 100
+- `batch_size`: Training batch size (8-256) - default: 32
+- `early_stopping_patience`: Epochs to wait before early stopping (5-50) - default: 10
 
 **Response:**
 ```json
