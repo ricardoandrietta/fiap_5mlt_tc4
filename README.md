@@ -51,6 +51,7 @@ curl -X POST "http://localhost:8000/training/start" \
     "hidden_size": 64,
     "num_layers": 2,
     "dropout": 0.2,
+    "activation": null,
     "learning_rate": 0.001,
     "epochs": 100,
     "batch_size": 32,
@@ -69,7 +70,7 @@ Run training directly via Python:
 ```bash
 docker-compose exec app python -c "
 from src.data_collection import collect_stock_data
-from src.preprocessing.legacy import StockDataPreprocessor
+from src.preprocessing import StockDataPreprocessor
 from src.models import LSTMStockPredictor
 from src.training import StockModelTrainer, TrainingConfig
 
@@ -77,8 +78,11 @@ from src.training import StockModelTrainer, TrainingConfig
 df = collect_stock_data('DIS', '2018-01-01', '2024-12-31', 'data/raw/DIS_stock_data.csv')
 
 # Preprocess
-preprocessor = StockDataPreprocessor(window_size=60)
-train_data, val_data, test_data, _ = preprocessor.prepare_data(df)
+from src.preprocessing import PreprocessingConfig
+config = PreprocessingConfig()
+config.sequence.window_size = 60
+preprocessor = StockDataPreprocessor(config)
+train_data, val_data, test_data, _, _ = preprocessor.prepare_data(df)
 preprocessor.save('data/models/preprocessor.pkl')
 
 # Train
@@ -125,7 +129,14 @@ POST /predict
 Content-Type: application/json
 
 {
-    "prices": [100.5, 101.2, 99.8, ..., 105.3]  # At least 60 historical prices
+    "prices": [
+        85.5, 86.2, 84.8, 87.1, 88.3, 86.9, 89.2, 90.1, 88.7, 91.3,
+        92.4, 90.8, 93.1, 94.2, 92.6, 95.3, 96.1, 94.8, 97.2, 98.3,
+        96.9, 99.1, 100.2, 98.7, 101.3, 102.1, 100.6, 103.2, 104.3, 102.8,
+        105.1, 106.2, 104.7, 107.3, 108.1, 106.8, 109.2, 110.3, 108.9, 111.1,
+        112.2, 110.7, 113.3, 114.1, 112.6, 115.2, 116.3, 114.8, 117.1, 118.2,
+        116.7, 119.3, 120.1, 118.6, 121.2, 122.3, 120.8, 123.1, 124.2, 122.7
+    ]
 }
 ```
 
@@ -214,6 +225,7 @@ Content-Type: application/json
 - `hidden_size`: LSTM hidden units (32-512)
 - `num_layers`: Number of LSTM layers (1-4)
 - `dropout`: Dropout rate (0.0-0.5)
+- `activation`: Output activation function ('sigmoid', 'relu', 'tanh', 'leaky_relu', 'elu', 'selu', 'gelu', 'softplus', or null for linear activation)
 - `learning_rate`: Learning rate (0.0001-0.1)
 - `epochs`: Max training epochs (10-1000)
 - `batch_size`: Training batch size (8-256)
@@ -435,7 +447,8 @@ This project is developed as part of FIAP ML Engineering Tech Challenge Phase 4.
 
 ## 👥 Authors
 
-FIAP - Tech Challenge Phase 4 Team
+Ricardo Mendes
+Rodrigo Zanel
 
 ---
 

@@ -23,14 +23,6 @@ def test_imports():
         print(f"❌ Modular preprocessor import failed: {e}")
         return False
 
-    try:
-        from src.preprocessing import StockDataPreprocessor as Legacy
-        print("✅ Legacy preprocessor imports successfully")
-    except Exception as e:
-        print(f"❌ Legacy preprocessor import failed: {e}")
-        return False
-
-    # Note: Old redirect removed - all imports now use src.preprocessing directly
 
     return True
 
@@ -44,9 +36,9 @@ def test_basic_functionality():
         from src.preprocessing import ModularStockDataPreprocessor, PreprocessingConfig
 
         # Create sample data
-        dates = pd.date_range("2020-01-01", periods=50, freq="D")
+        dates = pd.date_range("2020-01-01", periods=100, freq="D")
         np.random.seed(42)
-        prices = 100 + np.random.normal(0, 1, 50)
+        prices = 100 + np.random.normal(0, 1, 100)
 
         df = pd.DataFrame({
             "Date": dates,
@@ -57,9 +49,10 @@ def test_basic_functionality():
         config = PreprocessingConfig(
             feature_columns=["Close"],
             target_column="Close",
-            sequence=type('obj', (object,), {'window_size': 10})(),
+            sequence=type('obj', (object,), {'window_size': 10, 'step_size': 1})(),
         )
         config.sequence.window_size = 10
+        config.sequence.step_size = 1
 
         preprocessor = ModularStockDataPreprocessor(config)
         train_data, val_data, test_data, df_clean, stats = preprocessor.prepare_data(df)
@@ -72,19 +65,6 @@ def test_basic_functionality():
         assert len(stats) > 0, "Expected preprocessing statistics"
 
         print("✅ Modular preprocessor pipeline works")
-
-        # Test legacy interface
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            from src.preprocessing import StockDataPreprocessor as Legacy
-
-            legacy_preprocessor = Legacy(window_size=10)
-            legacy_train, legacy_val, legacy_test, legacy_clean = legacy_preprocessor.prepare_data(df)
-
-            legacy_X, legacy_y = legacy_train
-
-            assert legacy_X.shape[1] == 10, f"Legacy: Expected window_size 10, got {legacy_X.shape[1]}"
-            print("✅ Legacy preprocessor interface works")
 
         return True
 

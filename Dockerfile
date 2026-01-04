@@ -18,10 +18,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements first for better caching
+COPY requirements.txt .
 COPY requirements-api.txt .
+COPY requirements-train.txt .
 
 # Install Python dependencies
-RUN pip install --no-cache-dir -r requirements-api.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy project files
 COPY . .

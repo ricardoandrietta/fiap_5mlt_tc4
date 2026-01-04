@@ -166,5 +166,15 @@ mlruns/
 *.tmp
 *.temp
 
+data/raw/*
+data/processed/*
+data/models/*
+data/cache/*
 
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+!data/models/.gitkeep
+!data/cache/.gitkeep
 
+logs/*
+!logs/.gitkeep

@@ -196,3 +196,50 @@ def test_best_checkpoint_is_restored(monkeypatch, tiny_timeseries_arrays, mlflow
     final_state = trainer.model.state_dict()
     for k, v in snap["state"].items():
         assert torch.allclose(final_state[k].detach().cpu(), v, atol=0.0, rtol=0.0), f"Mismatch in {k}"
+
+
+def test_stock_model_trainer_rejects_invalid_kwargs():
+    """
+    Regression test: StockModelTrainer should reject invalid keyword arguments.
+
+    This test ensures that API code cannot accidentally pass parameters like
+    'learning_rate' directly to StockModelTrainer.__init__(), which would cause
+    a TypeError. The trainer expects a TrainingConfig object, not individual
+    parameters.
+    """
+    model = LSTMStockPredictor(input_size=1, hidden_size=8, num_layers=1, dropout=0.0)
+    config = TrainingConfig(
+        epochs=1,
+        batch_size=8,
+        device="cpu",
+        enable_progress_bar=False,
+    )
+
+    # Valid instantiation should work
+    trainer = StockModelTrainer(model=model, config=config, tracker=NoOpTracker())
+    assert trainer is not None
+
+    # Invalid kwargs should raise TypeError
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        StockModelTrainer(
+            model=model,
+            config=config,
+            tracker=NoOpTracker(),
+            learning_rate=0.001,  # This should fail
+        )
+
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        StockModelTrainer(
+            model=model,
+            config=config,
+            tracker=NoOpTracker(),
+            epochs=10,  # This should also fail
+        )
+
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        StockModelTrainer(
+            model=model,
+            config=config,
+            tracker=NoOpTracker(),
+            batch_size=32,  # This should also fail
+        )

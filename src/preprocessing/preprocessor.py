@@ -19,7 +19,7 @@ from .sequence_creation import SequenceCreator
 from .validation import DataValidator
 
 
-class StockDataPreprocessor:
+class ModularStockDataPreprocessor:
     """
     Complete preprocessing pipeline for LSTM stock prediction.
 
@@ -196,7 +196,7 @@ class StockDataPreprocessor:
         return path
 
     @classmethod
-    def load(cls, path: Union[str, Path]) -> "StockDataPreprocessor":
+    def load(cls, path: Union[str, Path]) -> "ModularStockDataPreprocessor":
         """
         Load a preprocessor from disk.
 
@@ -250,19 +250,3 @@ class StockDataPreprocessor:
         return self.preprocessing_stats.copy()
 
 
-# Backward compatibility - keep original interface
-def clean_data(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Legacy function for backward compatibility.
-
-    Args:
-        df: DataFrame to clean
-
-    Returns:
-        Cleaned DataFrame
-    """
-    logger.warning("Using legacy clean_data function. Consider using StockDataPreprocessor directly.")
-    config = PreprocessingConfig()
-    cleaner = DataCleaner(config.cleaning)
-    df_clean, _ = cleaner.clean(df)
-    return df_clean

@@ -31,9 +31,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.models import LSTMStockPredictor, load_model
-from src.preprocessing.legacy import StockDataPreprocessor
+from src.preprocessing import StockDataPreprocessor, PreprocessingConfig
 from src.data_collection import StockDataCollector, collect_stock_data
 from src.training import StockModelTrainer, MLflowTracker
+from src.training.config import TrainingConfig, OptimizerConfig
 
 # ============================================================================
 # Configuration
@@ -135,10 +136,27 @@ DATA_COLLECTION_FAILURE_COUNT = Counter(
 
 class PredictionRequest(BaseModel):
     """Request model for stock price prediction."""
-    
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "prices": [
+                        85.5, 86.2, 84.8, 87.1, 88.3, 86.9, 89.2, 90.1, 88.7, 91.3,
+                        92.4, 90.8, 93.1, 94.2, 92.6, 95.3, 96.1, 94.8, 97.2, 98.3,
+                        96.9, 99.1, 100.2, 98.7, 101.3, 102.1, 100.6, 103.2, 104.3, 102.8,
+                        105.1, 106.2, 104.7, 107.3, 108.1, 106.8, 109.2, 110.3, 108.9, 111.1,
+                        112.2, 110.7, 113.3, 114.1, 112.6, 115.2, 116.3, 114.8, 117.1, 118.2,
+                        116.7, 119.3, 120.1, 118.6, 121.2, 122.3, 120.8, 123.1, 124.2, 122.7
+                    ]
+                }
+            ]
+        }
+    )
+
     prices: list[float] = Field(
         ...,
-        description="Historical closing prices for prediction",
+        description="Historical closing prices for prediction (minimum 60 required)",
         min_length=1,
     )
     
@@ -190,6 +208,28 @@ class ModelInfoResponse(BaseModel):
 
 class TrainingRequest(BaseModel):
     """Request model for training a new model."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "symbol": "DIS",
+                    "start_date": "2018-01-01",
+                    "end_date": "2024-12-31",
+                    "provider": "auto",
+                    "window_size": 60,
+                    "hidden_size": 64,
+                    "num_layers": 2,
+                    "dropout": 0.2,
+                    "activation": None,
+                    "learning_rate": 0.001,
+                    "epochs": 100,
+                    "batch_size": 32,
+                    "early_stopping_patience": 10,
+                }
+            ]
+        }
+    )
 
     provider: Literal["auto", "yahoo", "stooq"] = Field(
         "auto",
@@ -415,10 +455,10 @@ async def lifespan(app: FastAPI):
         if Path(MODEL_PATH).exists() and Path(PREPROCESSOR_PATH).exists():
             model, additional_config = load_model(MODEL_PATH, DEVICE)
             preprocessor = StockDataPreprocessor.load(PREPROCESSOR_PATH)
-            
+
             model_info = {
                 **model.get_config(),
-                "window_size": preprocessor.window_size,
+                "window_size": preprocessor.config.sequence.window_size,
                 "parameters_count": model.count_parameters(),
             }
             
@@ -585,7 +625,7 @@ async def predict(request: PredictionRequest):
     start_time = time.perf_counter()
     
     try:
-        window_size = preprocessor.window_size
+        window_size = preprocessor.config.sequence.window_size
         prices = request.prices
         
         # Validate input length
@@ -600,7 +640,7 @@ async def predict(request: PredictionRequest):
         
         # Scale the input using the same scaler used during training
         # We need to handle this carefully since we're scaling a single feature
-        scaled_prices = preprocessor.feature_scaler.transform(input_prices)
+        scaled_prices, _ = preprocessor.scaler.transform(input_prices, target=None)
         
         # Reshape for LSTM: (batch_size, sequence_length, features)
         X = scaled_prices.reshape(1, window_size, -1)
@@ -668,7 +708,6 @@ async def start_training(request: TrainingRequest):
     3. Train an LSTM model
     4. Save the model and preprocessor
 
-    The training runs asynchronously. Use /training/status to monitor progress.
     """
     global model, preprocessor, model_info, training_status
 
@@ -724,14 +763,15 @@ async def start_training(request: TrainingRequest):
 
         # Step 2: Preprocess data
         training_status["progress"] = 30.0
-        preprocessor_temp = StockDataPreprocessor(
+        preprocessor_config = PreprocessingConfig(
             feature_columns=["Close"],
             target_column="Close",
-            window_size=request.window_size,
         )
+        preprocessor_config.sequence.window_size = request.window_size
+        preprocessor_temp = StockDataPreprocessor(preprocessor_config)
 
         try:
-            train_data, val_data, test_data, df_clean = preprocessor_temp.prepare_data(df)
+            train_data, val_data, test_data, df_clean, preprocessing_stats = preprocessor_temp.prepare_data(df)
         except Exception as e:
             training_status.update({
                 "status": "failed",
@@ -760,18 +800,22 @@ async def start_training(request: TrainingRequest):
             "activation": request.activation,
         }
 
-        training_config = {
-            "learning_rate": request.learning_rate,
-            "epochs": request.epochs,
-            "batch_size": request.batch_size,
-            "early_stopping_patience": request.early_stopping_patience,
-        }
+        # Create training configuration
+        training_config = TrainingConfig(
+            epochs=request.epochs,
+            batch_size=request.batch_size,
+            optimizer=OptimizerConfig(
+                name="adam",
+                learning_rate=request.learning_rate,
+            ),
+            early_stopping_patience=request.early_stopping_patience,
+        )
 
         # Create custom trainer to track progress
         trained_model = LSTMStockPredictor(**model_config)
         trainer = StockModelTrainer(
             model=trained_model,
-            learning_rate=request.learning_rate,
+            config=training_config,
         )
 
         # Custom training loop with progress tracking
@@ -836,7 +880,7 @@ async def start_training(request: TrainingRequest):
             model_save_path = Path(MODEL_PATH)
             model_save_path.parent.mkdir(parents=True, exist_ok=True)
 
-            from src.model import save_model
+            from src.models import save_model
             save_model(
                 trainer.model,
                 model_save_path,
@@ -857,7 +901,7 @@ async def start_training(request: TrainingRequest):
             preprocessor = preprocessor_temp
             model_info = {
                 **model.get_config(),
-                "window_size": preprocessor.window_size,
+                "window_size": preprocessor.config.sequence.window_size,
                 "parameters_count": model.count_parameters(),
             }
 

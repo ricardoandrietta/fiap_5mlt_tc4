@@ -13,11 +13,10 @@ from src.preprocessing import (
     DataCleaner,
     DataScaler,
     DataValidator,
-    ModularStockDataPreprocessor,
     PreprocessingConfig,
     ScalerType,
     SequenceCreator,
-    StockDataPreprocessor,  # Legacy
+    ModularStockDataPreprocessor,
 )
 
 
@@ -444,47 +443,6 @@ class TestModularStockDataPreprocessor:
         assert original_scale.min() > 0  # Prices should be positive
 
 
-class TestBackwardCompatibility:
-    """Test backward compatibility with legacy interface."""
-
-    def test_legacy_interface_works(self, sample_stock_data):
-        """Test that the legacy interface still works."""
-        # This should work without warnings in tests
-        import warnings
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-
-            preprocessor = StockDataPreprocessor(
-                feature_columns=["Close"],
-                target_column="Close",
-                window_size=10,
-            )
-
-            train_data, val_data, test_data, df_clean = preprocessor.prepare_data(sample_stock_data)
-
-            X_train, y_train = train_data
-
-            assert X_train.shape[1] == 10  # window_size
-            assert X_train.shape[2] == 1   # features
-
-    def test_legacy_methods_delegated(self, sample_stock_data):
-        """Test that legacy methods delegate to new system."""
-        import warnings
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-
-            preprocessor = StockDataPreprocessor(window_size=10)
-            preprocessor.fit(sample_stock_data)
-
-            # Should have access to legacy scaler attributes
-            assert hasattr(preprocessor, 'feature_scaler')
-            assert hasattr(preprocessor, 'target_scaler')
-
-            # Should be able to transform
-            scaled_features, scaled_target = preprocessor.transform(sample_stock_data)
-            assert scaled_features.shape[0] == len(sample_stock_data)
-
-    # Note: Old redirect removed - all imports now use src.preprocessing directly
 
 
 if __name__ == "__main__":

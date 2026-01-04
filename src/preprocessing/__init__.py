@@ -9,8 +9,7 @@ from .data_cleaning import DataCleaner
 from .scaling import DataScaler
 from .sequence_creation import SequenceCreator
 from .validation import DataValidator
-from .preprocessor import StockDataPreprocessor as ModularStockDataPreprocessor
-from .legacy import StockDataPreprocessor
+from .preprocessor import ModularStockDataPreprocessor
 
 __all__ = [
     "PreprocessingConfig",
@@ -19,6 +18,5 @@ __all__ = [
     "DataScaler",
     "SequenceCreator",
     "DataValidator",
-    "StockDataPreprocessor",  # Legacy interface
-    "ModularStockDataPreprocessor",  # New modular interface
+    "ModularStockDataPreprocessor",
 ]
