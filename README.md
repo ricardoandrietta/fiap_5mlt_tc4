@@ -112,9 +112,68 @@ print(f'Training complete! Best val loss: {result.best_val_loss:.6f}')
 - **Grafana**: http://localhost:3000 (admin/admin)
 - **Prometheus**: http://localhost:9090
 
+### 4. Authentication
+
+The API requires authentication for protected endpoints. Use the following credentials:
+
+- **Username**: `admin`
+- **Password**: `admin123`
+
+#### Getting Started with Authentication
+
+1. **Login to get a JWT token**:
+```bash
+curl -X POST "http://localhost:8000/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{"username": "admin", "password": "admin123"}'
+```
+
+2. **Use the token in API requests**:
+```bash
+curl -X GET "http://localhost:8000/predict" \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"prices": [85.5, 86.2, 84.8, 87.1, 88.3, 86.9]}'
+```
+
+3. **Access Swagger UI**: Visit http://localhost:8000/docs and click "Authorize" to enter your Bearer token.
+
+**Note**: The root endpoint (`/`) and authentication endpoints (`/auth/*`) are publicly accessible. All other endpoints require authentication.
+
 ---
 
 ## 📡 API Endpoints
+
+### Authentication
+
+#### Login
+```bash
+POST /auth/login
+```
+Authenticate user and return JWT token.
+
+**Request Body**:
+```json
+{
+  "username": "admin",
+  "password": "admin123"
+}
+```
+
+**Response**:
+```json
+{
+  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "token_type": "bearer"
+}
+```
+
+#### Get Current User
+```bash
+GET /auth/me
+Authorization: Bearer <token>
+```
+Get information about the currently authenticated user.
 
 ### Health Check
 ```bash

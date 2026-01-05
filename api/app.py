@@ -8,15 +8,16 @@ import os
 import sys
 import time
 from contextlib import asynccontextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Literal, Optional
 
 import numpy as np
 import torch
-from fastapi import BackgroundTasks, FastAPI, HTTPException, status
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from loguru import logger
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -26,6 +27,10 @@ from prometheus_client import (
     generate_latest,
 )
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+# Authentication imports
+from jose import JWTError, jwt
+from passlib.context import CryptContext
 
 # Add src to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -44,6 +49,17 @@ MODEL_PATH = os.getenv("MODEL_PATH", "data/models/lstm_model.pth")
 PREPROCESSOR_PATH = os.getenv("PREPROCESSOR_PATH", "data/models/preprocessor.pkl")
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
+# Authentication configuration
+SECRET_KEY = os.getenv("SECRET_KEY", "dev-secret-key-change-in-production")
+ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
+
+# Password hashing context
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+# Security scheme for Swagger
+security = HTTPBearer()
+
 # Global model and preprocessor instances
 model: Optional[LSTMStockPredictor] = None
 preprocessor: Optional[ModularStockDataPreprocessor] = None
@@ -61,7 +77,6 @@ training_status = {
     "start_time": None,
     "error_message": None,
 }
-
 
 # ============================================================================
 # Prometheus Metrics
@@ -451,10 +466,135 @@ class DataCollectionResponse(BaseModel):
 
 class ErrorResponse(BaseModel):
     """Response model for errors."""
-    
+
     error: str
     detail: str
     timestamp: str
+
+
+# ============================================================================
+# Authentication Models
+# ============================================================================
+
+class User(BaseModel):
+    """User model for authentication."""
+
+    username: str
+    email: Optional[str] = None
+    full_name: Optional[str] = None
+    disabled: Optional[bool] = None
+
+
+class UserInDB(User):
+    """User model with hashed password."""
+
+    hashed_password: str
+
+
+class Token(BaseModel):
+    """Token response model."""
+
+    access_token: str
+    token_type: str
+
+
+class TokenData(BaseModel):
+    """Token data model."""
+
+    username: Optional[str] = None
+
+
+class UserLogin(BaseModel):
+    """User login request model."""
+
+    model_config = ConfigDict(
+        json_schema_extra={
+            "examples": [
+                {
+                    "username": "admin",
+                    "password": "admin123"
+                }
+            ]
+        }
+    )
+
+    username: str = Field(..., description="Username for authentication")
+    password: str = Field(..., description="Password for authentication")
+
+
+# ============================================================================
+# Authentication Utilities
+# ============================================================================
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    """Verify a password against its hash."""
+    return pwd_context.verify(plain_password, hashed_password)
+
+
+def get_password_hash(password: str) -> str:
+    """Hash a password for storing."""
+    return pwd_context.hash(password)
+
+
+def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
+    """Create JWT access token."""
+    to_encode = data.copy()
+    if expires_delta:
+        expire = datetime.utcnow() + expires_delta
+    else:
+        expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    to_encode.update({"exp": expire})
+    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+    return encoded_jwt
+
+
+def authenticate_user(username: str, password: str) -> Optional[User]:
+    """
+    Authenticate a user.
+    For demo purposes, using hardcoded credentials.
+    In production, this should query a database.
+    """
+    # Demo credentials
+    DEMO_USERNAME = "admin"
+    DEMO_PASSWORD = "fiap2026"
+
+    if username == DEMO_USERNAME and password == DEMO_PASSWORD:
+        return User(
+            username=DEMO_USERNAME,
+            email="admin@example.com",
+            full_name="Administrator",
+            disabled=False
+        )
+    return None
+
+
+async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(security)) -> User:
+    """Get current authenticated user from JWT token."""
+    credentials_exception = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    try:
+        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
+        username: str = payload.get("sub")
+        if username is None:
+            raise credentials_exception
+        token_data = TokenData(username=username)
+    except JWTError:
+        raise credentials_exception
+
+    # In production, fetch user from database
+    # For demo, return the user if token is valid
+    user = User(username=token_data.username, email="admin@example.com", full_name="Administrator")
+    return user
+
+
+async def get_current_active_user(current_user: User = Depends(get_current_user)) -> User:
+    """Get current active user (not disabled)."""
+    if current_user.disabled:
+        raise HTTPException(status_code=400, detail="Inactive user")
+    return current_user
 
 
 # ============================================================================
@@ -505,10 +645,49 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="LSTM Stock Price Predictor API",
-    description="API for predicting stock prices using LSTM neural networks",
+    description="API for predicting stock prices using LSTM neural networks. Authentication required for protected endpoints.",
     version="1.0.0",
     lifespan=lifespan,
 )
+
+# Store reference to original openapi method
+original_openapi = app.openapi
+
+
+# Custom OpenAPI schema to require authentication for Swagger UI
+def custom_openapi():
+    """Customize OpenAPI schema to include security requirements."""
+    try:
+        if app.openapi_schema:
+            return app.openapi_schema
+
+        # Use the original openapi method to avoid recursion
+        openapi_schema = original_openapi()
+
+        # Define security scheme
+        if "components" not in openapi_schema:
+            openapi_schema["components"] = {}
+        if "securitySchemes" not in openapi_schema["components"]:
+            openapi_schema["components"]["securitySchemes"] = {}
+
+        openapi_schema["components"]["securitySchemes"]["BearerAuth"] = {
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "JWT",
+        }
+
+        # Don't set global security - let individual endpoints specify their own requirements
+        # Endpoints with Depends(get_current_active_user) will automatically show as requiring auth
+
+        app.openapi_schema = openapi_schema
+        return app.openapi_schema
+    except Exception as e:
+        logger.error(f"Error generating OpenAPI schema: {e}")
+        # Fallback to original method
+        return original_openapi()
+
+
+app.openapi = custom_openapi
 
 # Add CORS middleware
 app.add_middleware(
@@ -591,6 +770,31 @@ async def root():
     }
 
 
+@app.post("/auth/login", response_model=Token)
+async def login(form_data: UserLogin):
+    """
+    Authenticate user and return JWT token.
+
+    Use this endpoint to get an access token for API authentication.
+    Include the token in the Authorization header as: Bearer <token>
+    """
+    user = authenticate_user(form_data.username, form_data.password)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Incorrect username or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    access_token = create_access_token(data={"sub": user.username})
+    return Token(access_token=access_token, token_type="bearer")
+
+
+@app.get("/auth/me", response_model=User)
+async def read_users_me(current_user: User = Depends(get_current_active_user)):
+    """Get current user information."""
+    return current_user
+
+
 @app.get("/health", response_model=HealthResponse)
 async def health_check():
     """Health check endpoint."""
@@ -627,7 +831,7 @@ async def get_model_info():
 
 
 @app.post("/predict", response_model=PredictionResponse)
-async def predict(request: PredictionRequest):
+async def predict(request: PredictionRequest, current_user: User = Depends(get_current_active_user)):
     """
     Predict the next stock price based on historical prices.
     
@@ -697,7 +901,7 @@ async def predict(request: PredictionRequest):
 
 
 @app.get("/training/status", response_model=TrainingStatusResponse)
-async def get_training_status():
+async def get_training_status(current_user: User = Depends(get_current_active_user)):
     """
     Get the current training status.
 
@@ -945,7 +1149,8 @@ def run_training_background(
 @app.post("/training/start", response_model=TrainingStartResponse)
 async def start_training(
     request: TrainingRequest,
-    background_tasks: BackgroundTasks
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(get_current_active_user)
 ):
     """
     Start training a new LSTM model for stock price prediction asynchronously.
@@ -974,7 +1179,7 @@ async def start_training(
 
 
 @app.get("/stock/{symbol}/info", response_model=StockInfoResponse)
-async def get_stock_info(symbol: str):
+async def get_stock_info(symbol: str, current_user: User = Depends(get_current_active_user)):
     """
     Get information about a stock symbol.
 
@@ -1015,7 +1220,7 @@ async def get_stock_info(symbol: str):
 
 
 @app.post("/data/collect", response_model=DataCollectionResponse)
-async def collect_data(request: DataCollectionRequest):
+async def collect_data(request: DataCollectionRequest, current_user: User = Depends(get_current_active_user)):
     """
     Collect historical stock data and save it to a CSV file.
     
