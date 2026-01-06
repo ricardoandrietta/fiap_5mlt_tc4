@@ -117,7 +117,7 @@ print(f'Training complete! Best val loss: {result.best_val_loss:.6f}')
 The API requires authentication for protected endpoints. Use the following credentials:
 
 - **Username**: `admin`
-- **Password**: `admin123`
+- **Password**: `fiap2026`
 
 #### Getting Started with Authentication
 
@@ -125,7 +125,7 @@ The API requires authentication for protected endpoints. Use the following crede
 ```bash
 curl -X POST "http://localhost:8000/auth/login" \
   -H "Content-Type: application/json" \
-  -d '{"username": "admin", "password": "admin123"}'
+  -d '{"username": "admin", "password": "fiap2026"}'
 ```
 
 2. **Use the token in API requests**:
@@ -156,7 +156,7 @@ Authenticate user and return JWT token.
 ```json
 {
   "username": "admin",
-  "password": "admin123"
+  "password": "fiap2026"
 }
 ```
 
@@ -313,6 +313,12 @@ Check the status of any ongoing training job.
     "best_val_loss": 0.000234,
     "train_loss": 0.000189,
     "val_loss": 0.000245,
+    "evaluation_metrics": {
+        "MAE": 0.0123,
+        "RMSE": 0.0156,
+        "MAPE": 0.0234,
+        "R2": 0.9876
+    },
     "timestamp": "2024-12-16T10:30:00"
 }
 ```

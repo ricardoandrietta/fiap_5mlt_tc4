@@ -40,6 +40,7 @@ from src.preprocessing import ModularStockDataPreprocessor, PreprocessingConfig
 from src.data_collection import StockDataCollector, collect_stock_data
 from src.training import StockModelTrainer, MLflowTracker
 from src.training.config import TrainingConfig, OptimizerConfig
+from src.training.evaluate import evaluate_model
 
 # ============================================================================
 # Configuration
@@ -121,6 +122,20 @@ TRAINING_SUCCESS_COUNT = Counter(
 TRAINING_FAILURE_COUNT = Counter(
     "training_failure_total",
     "Total number of failed training jobs",
+)
+
+# Model evaluation metrics
+MODEL_MAE = Gauge(
+    "model_mae",
+    "Mean Absolute Error of the trained model",
+)
+MODEL_RMSE = Gauge(
+    "model_rmse",
+    "Root Mean Square Error of the trained model",
+)
+MODEL_MAPE = Gauge(
+    "model_mape",
+    "Mean Absolute Percentage Error of the trained model",
 )
 
 # Data collection metrics
@@ -347,6 +362,7 @@ class TrainingStatusResponse(BaseModel):
     best_val_loss: Optional[float] = Field(None, description="Best validation loss achieved")
     train_loss: Optional[float] = Field(None, description="Current training loss")
     val_loss: Optional[float] = Field(None, description="Current validation loss")
+    evaluation_metrics: Optional[dict] = Field(None, description="Model evaluation metrics (MAE, RMSE, MAPE, R2)")
     timestamp: str = Field(..., description="Status timestamp")
 
 
@@ -367,6 +383,7 @@ class TrainingResultResponse(BaseModel):
     preprocessor_saved: bool = Field(..., description="Whether preprocessor was saved")
     data_stats: dict = Field(..., description="Statistics about the training data")
     training_history: dict = Field(..., description="Training history and metrics")
+    evaluation_metrics: Optional[dict] = Field(None, description="Model evaluation metrics (MAE, RMSE, MAPE, R2)")
     model_configuration: dict = Field(..., description="Final model configuration")
     training_duration: float = Field(..., description="Training duration in seconds")
     timestamp: str = Field(..., description="Completion timestamp")
@@ -512,7 +529,7 @@ class UserLogin(BaseModel):
             "examples": [
                 {
                     "username": "admin",
-                    "password": "admin123"
+                    "password": "fiap2026"
                 }
             ]
         }
@@ -664,19 +681,8 @@ def custom_openapi():
         # Use the original openapi method to avoid recursion
         openapi_schema = original_openapi()
 
-        # Define security scheme
-        if "components" not in openapi_schema:
-            openapi_schema["components"] = {}
-        if "securitySchemes" not in openapi_schema["components"]:
-            openapi_schema["components"]["securitySchemes"] = {}
-
-        openapi_schema["components"]["securitySchemes"]["BearerAuth"] = {
-            "type": "http",
-            "scheme": "bearer",
-            "bearerFormat": "JWT",
-        }
-
-        # Don't set global security - let individual endpoints specify their own requirements
+        # FastAPI automatically handles the HTTPBearer security scheme
+        # No need to manually add another BearerAuth scheme
         # Endpoints with Depends(get_current_active_user) will automatically show as requiring auth
 
         app.openapi_schema = openapi_schema
@@ -915,6 +921,7 @@ async def get_training_status(current_user: User = Depends(get_current_active_us
         best_val_loss=training_status["best_val_loss"],
         train_loss=training_status["train_loss"],
         val_loss=training_status["val_loss"],
+        evaluation_metrics=training_status.get("evaluation_metrics"),
         timestamp=datetime.now().isoformat(),
     )
 
@@ -1047,15 +1054,15 @@ def run_training_background(
             training_history["train_loss"].append(train_loss)
             training_history["val_loss"].append(val_loss)
 
-            # Update status
-            training_status["train_loss"] = train_loss
-            training_status["val_loss"] = val_loss
+            # Update status (convert to Python floats for JSON serialization)
+            training_status["train_loss"] = float(train_loss)
+            training_status["val_loss"] = float(val_loss)
             training_status["progress"] = 40.0 + (epoch / request.epochs) * 50.0  # 40-90% progress
 
             # Check for improvement
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
-                training_status["best_val_loss"] = best_val_loss
+                training_status["best_val_loss"] = float(best_val_loss)
                 patience_counter = 0
                 # IMPORTANT: state_dict().copy() is a shallow copy of the dict.
                 # The tensors inside will be mutated by subsequent training steps,
@@ -1076,6 +1083,39 @@ def run_training_background(
         # Restore best model
         if best_model_state is not None:
             trainer.model.load_state_dict(best_model_state)
+
+        # Step 3.5: Evaluate model on test data
+        training_status["progress"] = 92.0
+        evaluation_results = None
+        try:
+            logger.info("Evaluating model on test data...")
+            evaluation_results = evaluate_model(
+                model=trainer.model,
+                X_test=X_test,
+                y_test=y_test,
+                preprocessor=preprocessor_temp,
+                output_dir=Path("data/models") if request.save_path else None,
+            )
+
+            # Update training status with evaluation metrics
+            if evaluation_results and "metrics" in evaluation_results:
+                # Convert numpy floats to Python floats for JSON serialization
+                training_status["evaluation_metrics"] = {
+                    k: float(v) for k, v in evaluation_results["metrics"].items()
+                }
+                logger.info(f"Model evaluation completed. Metrics: {training_status['evaluation_metrics']}")
+
+                # Log key metrics for monitoring
+                if "MAE" in evaluation_results["metrics"]:
+                    MODEL_MAE.set(evaluation_results["metrics"]["MAE"])
+                if "RMSE" in evaluation_results["metrics"]:
+                    MODEL_RMSE.set(evaluation_results["metrics"]["RMSE"])
+                if "MAPE" in evaluation_results["metrics"]:
+                    MODEL_MAPE.set(evaluation_results["metrics"]["MAPE"])
+
+        except Exception as e:
+            logger.warning(f"Model evaluation failed: {e}")
+            # Don't fail the training for evaluation errors, just log the warning
 
         # Step 4: Save model and preprocessor
         training_status["progress"] = 95.0
