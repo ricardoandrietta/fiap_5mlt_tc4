@@ -540,6 +540,17 @@ class UserLogin(BaseModel):
 
 
 # ============================================================================
+# Training Status Utilities
+# ============================================================================
+
+def update_training_status(updates: dict):
+    """Atomically update training status by replacing the entire dictionary."""
+    global training_status
+    new_status = training_status.copy()
+    new_status.update(updates)
+    training_status = new_status
+
+# ============================================================================
 # Authentication Utilities
 # ============================================================================
 
@@ -913,15 +924,18 @@ async def get_training_status(current_user: User = Depends(get_current_active_us
 
     Returns the status of any ongoing or recently completed training job.
     """
+    # Atomic read - copy the current status
+    current_status = training_status.copy()
+
     return TrainingStatusResponse(
-        status=training_status["status"],
-        progress=training_status["progress"],
-        current_epoch=training_status["current_epoch"],
-        total_epochs=training_status["total_epochs"],
-        best_val_loss=training_status["best_val_loss"],
-        train_loss=training_status["train_loss"],
-        val_loss=training_status["val_loss"],
-        evaluation_metrics=training_status.get("evaluation_metrics"),
+        status=current_status["status"],
+        progress=current_status["progress"],
+        current_epoch=current_status["current_epoch"],
+        total_epochs=current_status["total_epochs"],
+        best_val_loss=current_status["best_val_loss"],
+        train_loss=current_status["train_loss"],
+        val_loss=current_status["val_loss"],
+        evaluation_metrics=current_status.get("evaluation_metrics"),
         timestamp=datetime.now().isoformat(),
     )
 
@@ -935,7 +949,7 @@ def run_training_background(
 
     try:
         # Update training status
-        training_status.update({
+        update_training_status({
             "status": "training",
             "progress": 0.0,
             "current_epoch": 0,
@@ -943,6 +957,7 @@ def run_training_background(
             "best_val_loss": None,
             "train_loss": None,
             "val_loss": None,
+            "evaluation_metrics": None,
             "start_time": datetime.now(),
             "error_message": None,
         })
@@ -953,7 +968,7 @@ def run_training_background(
         logger.info(f"Starting background training for symbol {request.symbol}")
 
         # Step 1: Collect data
-        training_status["progress"] = 10.0
+        update_training_status({"progress": 10.0})
         collector = StockDataCollector(
             symbol=request.symbol,
             start_date=request.start_date,
@@ -967,7 +982,7 @@ def run_training_background(
                 overwrite=request.overwrite
             )
         except Exception as e:
-            training_status.update({
+            update_training_status({
                 "status": "failed",
                 "error_message": f"Data collection failed: {str(e)}",
             })
@@ -977,7 +992,7 @@ def run_training_background(
         logger.info(f"Collected {len(df)} data points for {request.symbol}")
 
         # Step 2: Preprocess data
-        training_status["progress"] = 30.0
+        update_training_status({"progress": 30.0})
         preprocessor_config = PreprocessingConfig(
             feature_columns=["Close"],
             target_column="Close",
@@ -988,7 +1003,7 @@ def run_training_background(
         try:
             train_data, val_data, test_data, df_clean, preprocessing_stats = preprocessor_temp.prepare_data(df)
         except Exception as e:
-            training_status.update({
+            update_training_status({
                 "status": "failed",
                 "error_message": f"Data preprocessing failed: {str(e)}",
             })
@@ -1002,7 +1017,7 @@ def run_training_background(
         logger.info(f"Data prepared: train={len(X_train)}, val={len(X_val)}, test={len(X_test)}")
 
         # Step 3: Train model
-        training_status["progress"] = 40.0
+        update_training_status({"progress": 40.0})
 
         model_config = {
             "input_size": X_train.shape[2],
@@ -1045,8 +1060,6 @@ def run_training_background(
         best_model_state = None
 
         for epoch in range(request.epochs):
-            training_status["current_epoch"] = epoch + 1
-
             # Train epoch
             train_loss = trainer.train_epoch(train_loader)
             val_loss = trainer.validate(val_loader)
@@ -1055,14 +1068,17 @@ def run_training_background(
             training_history["val_loss"].append(val_loss)
 
             # Update status (convert to Python floats for JSON serialization)
-            training_status["train_loss"] = float(train_loss)
-            training_status["val_loss"] = float(val_loss)
-            training_status["progress"] = 40.0 + (epoch / request.epochs) * 50.0  # 40-90% progress
+            status_updates = {
+                "current_epoch": epoch + 1,
+                "train_loss": float(train_loss),
+                "val_loss": float(val_loss),
+                "progress": 40.0 + (epoch / request.epochs) * 50.0  # 40-90% progress
+            }
 
             # Check for improvement
             if val_loss < best_val_loss:
                 best_val_loss = val_loss
-                training_status["best_val_loss"] = float(best_val_loss)
+                status_updates["best_val_loss"] = float(best_val_loss)
                 patience_counter = 0
                 # IMPORTANT: state_dict().copy() is a shallow copy of the dict.
                 # The tensors inside will be mutated by subsequent training steps,
@@ -1075,6 +1091,8 @@ def run_training_background(
             else:
                 patience_counter += 1
 
+            update_training_status(status_updates)
+
             # Early stopping check
             if patience_counter >= request.early_stopping_patience:
                 logger.info(f"Early stopping triggered at epoch {epoch + 1}")
@@ -1085,7 +1103,7 @@ def run_training_background(
             trainer.model.load_state_dict(best_model_state)
 
         # Step 3.5: Evaluate model on test data
-        training_status["progress"] = 92.0
+        update_training_status({"progress": 92.0})
         evaluation_results = None
         try:
             logger.info("Evaluating model on test data...")
@@ -1100,9 +1118,11 @@ def run_training_background(
             # Update training status with evaluation metrics
             if evaluation_results and "metrics" in evaluation_results:
                 # Convert numpy floats to Python floats for JSON serialization
-                training_status["evaluation_metrics"] = {
-                    k: float(v) for k, v in evaluation_results["metrics"].items()
-                }
+                update_training_status({
+                    "evaluation_metrics": {
+                        k: float(v) for k, v in evaluation_results["metrics"].items()
+                    }
+                })
                 logger.info(f"Model evaluation completed. Metrics: {training_status['evaluation_metrics']}")
 
                 # Log key metrics for monitoring
@@ -1118,7 +1138,7 @@ def run_training_background(
             # Don't fail the training for evaluation errors, just log the warning
 
         # Step 4: Save model and preprocessor
-        training_status["progress"] = 95.0
+        update_training_status({"progress": 95.0})
 
         try:
             # Save model
@@ -1153,7 +1173,7 @@ def run_training_background(
             MODEL_LOADED.set(1)
 
         except Exception as e:
-            training_status.update({
+            update_training_status({
                 "status": "failed",
                 "error_message": f"Failed to save model: {str(e)}",
             })
@@ -1164,7 +1184,7 @@ def run_training_background(
         training_duration = time.perf_counter() - start_time
 
         # Update final status
-        training_status.update({
+        update_training_status({
             "status": "completed",
             "progress": 100.0,
         })
@@ -1179,7 +1199,7 @@ def run_training_background(
 
     except Exception as e:
         logger.error(f"Background training failed: {e}")
-        training_status.update({
+        update_training_status({
             "status": "failed",
             "error_message": str(e),
         })
