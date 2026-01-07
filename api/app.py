@@ -32,6 +32,16 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 
+# OpenTelemetry imports
+try:
+    from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+    from opentelemetry.instrumentation.requests import RequestsInstrumentor
+    from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+    OPENTELEMETRY_AVAILABLE = True
+except ImportError:
+    OPENTELEMETRY_AVAILABLE = False
+    logger.warning("OpenTelemetry instrumentation not available")
+
 # Add src to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -714,6 +724,23 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Initialize OpenTelemetry instrumentation
+if OPENTELEMETRY_AVAILABLE:
+    try:
+        # Instrument FastAPI
+        FastAPIInstrumentor.instrument_app(app)
+        logger.info("OpenTelemetry FastAPI instrumentation enabled")
+
+        # Instrument HTTP clients
+        RequestsInstrumentor().instrument()
+        HTTPXClientInstrumentor().instrument()
+        logger.info("OpenTelemetry HTTP client instrumentation enabled")
+
+    except Exception as e:
+        logger.error(f"Failed to initialize OpenTelemetry instrumentation: {e}")
+else:
+    logger.warning("OpenTelemetry not available - telemetry will not be collected")
 
 
 # ============================================================================

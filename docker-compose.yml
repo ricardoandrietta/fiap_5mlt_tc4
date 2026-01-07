@@ -17,8 +17,15 @@ services:
       - LOG_LEVEL=INFO
       - PYTHONWARNINGS=ignore::DeprecationWarning
       - SECRET_KEY=fiap2026
+      - OTEL_RESOURCE_ATTRIBUTES=service.name=lstm-stock-predictor
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://host.docker.internal:4318   # or :4318 for HTTP
+      - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+      - OTEL_EXPORTER_OTLP_INSECURE=true                                # set to false when using TLS
+      - OTEL_LOG_LEVEL=INFO
+      - OTEL_TRACES_EXPORTER=console,otlp
+
     command: >
-      uvicorn api.app:app --host 0.0.0.0 --port 8000 --reload
+      opentelemetry-instrument uvicorn api.app:app --host 0.0.0.0 --port 8000 --reload
     networks:
       - app-network
     restart: unless-stopped

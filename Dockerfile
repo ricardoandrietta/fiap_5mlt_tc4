@@ -24,6 +24,10 @@ COPY requirements-train.txt .
 
 # Install Python dependencies
 RUN pip install --no-cache-dir -r requirements.txt
+#Install Open Telemetry
+RUN pip install opentelemetry-distro opentelemetry-exporter-otlp
+RUN opentelemetry-bootstrap --action=install 
+
 
 # Copy project files
 COPY . .
@@ -39,7 +43,4 @@ HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()"
 
 # Default command
-CMD ["uvicorn", "api.app:app", "--host", "0.0.0.0", "--port", "8000"]
-
-
-
+CMD ["opentelemetry-instrument", "uvicorn", "api.app:app", "--host", "0.0.0.0", "--port", "8000"]
