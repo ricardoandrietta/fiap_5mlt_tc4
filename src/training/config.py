@@ -92,7 +92,20 @@ class TrainingConfig:
     
     # Device
     device: str = "auto"  # "auto", "cpu", "cuda", "mps"
-    
+
+    def __post_init__(self):
+        """Validate training configuration."""
+        if self.epochs < 1:
+            raise ValueError(f"epochs must be >= 1, got {self.epochs}")
+        if self.batch_size < 1:
+            raise ValueError(f"batch_size must be >= 1, got {self.batch_size}")
+        if self.gradient_clip_norm < 0:
+            raise ValueError(f"gradient_clip_norm must be >= 0, got {self.gradient_clip_norm}")
+        if self.early_stopping_patience < 1:
+            raise ValueError(f"early_stopping_patience must be >= 1, got {self.early_stopping_patience}")
+        if self.device not in ("auto", "cpu", "cuda", "mps"):
+            raise ValueError(f"device must be 'auto', 'cpu', 'cuda', or 'mps', got {self.device}")
+
     @classmethod
     def for_testing(cls) -> "TrainingConfig":
         """

@@ -67,6 +67,13 @@ class SequenceConfig:
     window_size: int = 60
     step_size: int = 1  # For overlapping/non-overlapping windows
 
+    def __post_init__(self):
+        """Validate sequence configuration."""
+        if self.window_size < 1:
+            raise ValueError(f"window_size must be >= 1, got {self.window_size}")
+        if self.step_size < 1:
+            raise ValueError(f"step_size must be >= 1, got {self.step_size}")
+
 
 @dataclass
 class ValidationConfig:
@@ -99,6 +106,17 @@ class PreprocessingConfig:
     validation: ValidationConfig = field(default_factory=ValidationConfig)
 
     def __post_init__(self):
-        """Set default feature columns if not specified."""
+        """Validate configuration and set defaults."""
+        # Set default feature columns if not specified
         if self.feature_columns is None:
             self.feature_columns = ["Close"]
+
+        # Validate ratios
+        if not 0 < self.train_ratio < 1:
+            raise ValueError(f"train_ratio must be between 0 and 1, got {self.train_ratio}")
+        if not 0 < self.val_ratio < 1:
+            raise ValueError(f"val_ratio must be between 0 and 1, got {self.val_ratio}")
+        if self.train_ratio + self.val_ratio >= 1:
+            raise ValueError(
+                f"train_ratio + val_ratio must be < 1, got {self.train_ratio + self.val_ratio}"
+            )
