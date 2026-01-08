@@ -177,16 +177,55 @@ class DataScaler:
         """
         Save scaler state for persistence.
 
+        Returns a JSON-serializable dictionary with scaler parameters.
+        This avoids using pickle for better security.
+
         Returns:
-            Dictionary containing scaler state
+            Dictionary containing scaler state (JSON-serializable)
         """
         if not self._is_fitted:
             raise ValueError("Cannot save state of unfitted scaler")
 
+        def _extract_scaler_params(scaler) -> dict:
+            """Extract parameters from a fitted sklearn scaler."""
+            params = {"n_features_in_": int(scaler.n_features_in_)}
+
+            if isinstance(scaler, MinMaxScaler):
+                params.update({
+                    "type": "minmax",
+                    "min_": scaler.min_.tolist(),
+                    "scale_": scaler.scale_.tolist(),
+                    "data_min_": scaler.data_min_.tolist(),
+                    "data_max_": scaler.data_max_.tolist(),
+                    "data_range_": scaler.data_range_.tolist(),
+                    "feature_range": list(scaler.feature_range),
+                })
+            elif isinstance(scaler, StandardScaler):
+                params.update({
+                    "type": "standard",
+                    "mean_": scaler.mean_.tolist(),
+                    "var_": scaler.var_.tolist(),
+                    "scale_": scaler.scale_.tolist(),
+                    "n_samples_seen_": int(scaler.n_samples_seen_),
+                })
+            elif isinstance(scaler, RobustScaler):
+                params.update({
+                    "type": "robust",
+                    "center_": scaler.center_.tolist() if scaler.center_ is not None else None,
+                    "scale_": scaler.scale_.tolist() if scaler.scale_ is not None else None,
+                })
+            else:
+                raise ValueError(f"Unknown scaler type: {type(scaler)}")
+
+            return params
+
         return {
-            "config": self.config.__dict__,
-            "feature_scaler": self.feature_scaler,
-            "target_scaler": self.target_scaler,
+            "config": {
+                "scaler_type": self.config.scaler_type.value,
+                "feature_range": list(self.config.feature_range),
+            },
+            "feature_scaler": _extract_scaler_params(self.feature_scaler),
+            "target_scaler": _extract_scaler_params(self.target_scaler),
             "_is_fitted": self._is_fitted,
         }
 
@@ -194,19 +233,52 @@ class DataScaler:
         """
         Load scaler state from saved dictionary.
 
+        Reconstructs sklearn scalers from saved parameters.
+
         Args:
             state: Dictionary containing saved scaler state
 
         Returns:
             self
         """
+
+        def _restore_scaler(params: dict):
+            """Restore a sklearn scaler from saved parameters."""
+            scaler_type = params["type"]
+
+            if scaler_type == "minmax":
+                scaler = MinMaxScaler(feature_range=tuple(params["feature_range"]))
+                scaler.min_ = np.array(params["min_"])
+                scaler.scale_ = np.array(params["scale_"])
+                scaler.data_min_ = np.array(params["data_min_"])
+                scaler.data_max_ = np.array(params["data_max_"])
+                scaler.data_range_ = np.array(params["data_range_"])
+            elif scaler_type == "standard":
+                scaler = StandardScaler()
+                scaler.mean_ = np.array(params["mean_"])
+                scaler.var_ = np.array(params["var_"])
+                scaler.scale_ = np.array(params["scale_"])
+                scaler.n_samples_seen_ = params["n_samples_seen_"]
+            elif scaler_type == "robust":
+                scaler = RobustScaler()
+                scaler.center_ = np.array(params["center_"]) if params["center_"] is not None else None
+                scaler.scale_ = np.array(params["scale_"]) if params["scale_"] is not None else None
+            else:
+                raise ValueError(f"Unknown scaler type: {scaler_type}")
+
+            scaler.n_features_in_ = params["n_features_in_"]
+            return scaler
+
         # Restore configuration
         config_dict = state["config"]
-        self.config = ScalingConfig(**config_dict)
+        self.config = ScalingConfig(
+            scaler_type=ScalerType(config_dict["scaler_type"]),
+            feature_range=tuple(config_dict["feature_range"]),
+        )
 
-        # Restore scalers
-        self.feature_scaler = state["feature_scaler"]
-        self.target_scaler = state["target_scaler"]
+        # Restore scalers from parameters
+        self.feature_scaler = _restore_scaler(state["feature_scaler"])
+        self.target_scaler = _restore_scaler(state["target_scaler"])
         self._is_fitted = state["_is_fitted"]
 
         logger.info("Scaler state loaded successfully")

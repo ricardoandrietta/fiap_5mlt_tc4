@@ -16,13 +16,18 @@ services:
       - ENVIRONMENT=development
       - LOG_LEVEL=INFO
       - PYTHONWARNINGS=ignore::DeprecationWarning
-      - SECRET_KEY=fiap2026
-      - OTEL_RESOURCE_ATTRIBUTES=service.name=lstm-stock-predictor
-      - OTEL_EXPORTER_OTLP_ENDPOINT=http://host.docker.internal:4318   # or :4318 for HTTP
+      - SECRET_KEY=${SECRET_KEY:-dev-secret-key-change-in-production}
+      - API_ADMIN_USERNAME=${API_ADMIN_USERNAME:-admin}
+      - API_ADMIN_PASSWORD=${API_ADMIN_PASSWORD:-fiap2026}
+      - API_ADMIN_EMAIL=${API_ADMIN_EMAIL:-admin@example.com}
+      - OTEL_SERVICE_NAME=lstm-stock-predictor
+      #- OTEL_RESOURCE_ATTRIBUTES=service.name=lstm-stock-predictor
+      #- OTEL_EXPORTER_OTLP_ENDPOINT=http://192.168.0.34:4318   # or :4318 for HTTP
+      #- OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://192.168.0.34:4317
       - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
-      - OTEL_EXPORTER_OTLP_INSECURE=true                                # set to false when using TLS
-      - OTEL_LOG_LEVEL=INFO
-      - OTEL_TRACES_EXPORTER=console,otlp
+      - OTEL_EXPORTER_OTLP_ENDPOINT=http://host.docker.internal:4318
+       #- OTEL_EXPORTER_OTLP_INSECURE=true                                # set to false when using TLS
+      - OTEL_LOG_LEVEL=debug
 
     command: >
       opentelemetry-instrument uvicorn api.app:app --host 0.0.0.0 --port 8000 --reload
@@ -53,6 +58,8 @@ services:
   # Prometheus for monitoring
   prometheus:
     image: prom/prometheus:latest
+    profiles:
+      - telemetry
     container_name: lstm-prometheus
     ports:
       - "9090:9090"
@@ -76,6 +83,8 @@ services:
   grafana:
     image: grafana/grafana:latest
     container_name: lstm-grafana
+    profiles:
+      - telemetry1
     ports:
       - "3000:3000"
     volumes:

@@ -5,7 +5,7 @@ This module provides a clean, modular trainer using callbacks and experiment tra
 """
 
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional, Type
 
 import numpy as np
 import torch
@@ -13,12 +13,31 @@ import torch.nn as nn
 from loguru import logger
 from torch.utils.data import DataLoader, TensorDataset
 
-from ..models import LSTMStockPredictor
+from ..models import LSTMStockPredictor, save_model
 from .callbacks import BaseCallback, EarlyStoppingCallback, ModelCheckpointCallback, ProgressBarCallback
-from .config import TrainingConfig
+from .config import OptimizerConfig, SchedulerConfig, TrainingConfig
 from .dto import TrainingResult
 from .evaluate import evaluate_model, plot_training_history
 from .trackers import BaseExperimentTracker, MLflowTracker
+
+
+# ============================================================================
+# Optimizer and Scheduler Registries
+# ============================================================================
+
+OPTIMIZER_REGISTRY: Dict[str, Type[torch.optim.Optimizer]] = {
+    "adam": torch.optim.Adam,
+    "adamw": torch.optim.AdamW,
+    "sgd": torch.optim.SGD,
+    "rmsprop": torch.optim.RMSprop,
+}
+
+SCHEDULER_REGISTRY: Dict[str, Type] = {
+    "step": torch.optim.lr_scheduler.StepLR,
+    "exponential": torch.optim.lr_scheduler.ExponentialLR,
+    "cosine": torch.optim.lr_scheduler.CosineAnnealingLR,
+    "plateau": torch.optim.lr_scheduler.ReduceLROnPlateau,
+}
 
 
 class StockModelTrainer:
@@ -83,56 +102,57 @@ class StockModelTrainer:
                 return torch.device("cpu")
         return torch.device(device_str)
     
-    def _create_optimizer(self, opt_config) -> torch.optim.Optimizer:
-        """Create optimizer from configuration."""
-        params = self.model.parameters()
-        
-        if opt_config.name == "adam":
-            return torch.optim.Adam(
-                params,
-                lr=opt_config.learning_rate,
-                weight_decay=opt_config.weight_decay,
-                **opt_config.params
+    def _create_optimizer(self, opt_config: OptimizerConfig) -> torch.optim.Optimizer:
+        """
+        Create optimizer from configuration using the registry.
+
+        Args:
+            opt_config: Optimizer configuration
+
+        Returns:
+            Configured optimizer instance
+
+        Raises:
+            ValueError: If optimizer name is not in registry
+        """
+        optimizer_cls = OPTIMIZER_REGISTRY.get(opt_config.name)
+        if optimizer_cls is None:
+            available = list(OPTIMIZER_REGISTRY.keys())
+            raise ValueError(
+                f"Unknown optimizer: '{opt_config.name}'. Available: {available}"
             )
-        elif opt_config.name == "adamw":
-            return torch.optim.AdamW(
-                params,
-                lr=opt_config.learning_rate,
-                weight_decay=opt_config.weight_decay,
-                **opt_config.params
-            )
-        elif opt_config.name == "sgd":
-            return torch.optim.SGD(
-                params,
-                lr=opt_config.learning_rate,
-                weight_decay=opt_config.weight_decay,
-                **opt_config.params
-            )
-        elif opt_config.name == "rmsprop":
-            return torch.optim.RMSprop(
-                params,
-                lr=opt_config.learning_rate,
-                weight_decay=opt_config.weight_decay,
-                **opt_config.params
-            )
-        else:
-            raise ValueError(f"Unknown optimizer: {opt_config.name}")
-    
-    def _create_scheduler(self, sched_config):
-        """Create learning rate scheduler from configuration."""
+
+        return optimizer_cls(
+            self.model.parameters(),
+            lr=opt_config.learning_rate,
+            weight_decay=opt_config.weight_decay,
+            **opt_config.params
+        )
+
+    def _create_scheduler(self, sched_config: Optional[SchedulerConfig]):
+        """
+        Create learning rate scheduler from configuration using the registry.
+
+        Args:
+            sched_config: Scheduler configuration (can be None)
+
+        Returns:
+            Configured scheduler instance or None
+
+        Raises:
+            ValueError: If scheduler name is not in registry
+        """
         if not sched_config or not sched_config.enabled:
             return None
-        
-        if sched_config.name == "step":
-            return torch.optim.lr_scheduler.StepLR(self.optimizer, **sched_config.params)
-        elif sched_config.name == "exponential":
-            return torch.optim.lr_scheduler.ExponentialLR(self.optimizer, **sched_config.params)
-        elif sched_config.name == "cosine":
-            return torch.optim.lr_scheduler.CosineAnnealingLR(self.optimizer, **sched_config.params)
-        elif sched_config.name == "plateau":
-            return torch.optim.lr_scheduler.ReduceLROnPlateau(self.optimizer, **sched_config.params)
-        else:
-            raise ValueError(f"Unknown scheduler: {sched_config.name}")
+
+        scheduler_cls = SCHEDULER_REGISTRY.get(sched_config.name)
+        if scheduler_cls is None:
+            available = list(SCHEDULER_REGISTRY.keys())
+            raise ValueError(
+                f"Unknown scheduler: '{sched_config.name}'. Available: {available}"
+            )
+
+        return scheduler_cls(self.optimizer, **sched_config.params)
     
     def _create_dataloader(
         self,
@@ -299,7 +319,6 @@ class StockModelTrainer:
         
         # Save final model if path provided
         if model_save_path:
-            from ..models import save_model
             save_model(
                 self.model,
                 model_save_path,

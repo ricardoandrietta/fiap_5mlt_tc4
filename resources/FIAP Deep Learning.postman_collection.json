@@ -1,0 +1,353 @@
+{
+	"info": {
+		"_postman_id": "874a0773-818d-4f72-8f5e-f37c01a5a738",
+		"name": "FIAP Deep Learning",
+		"description": "API collection for LSTM Stock Price Predictor. All endpoints are versioned under /api/v1/.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+		"_exporter_id": "11521821",
+		"_collection_link": "https://machobear-be.postman.co/workspace/Rodrigo's-API~9ff132c8-9417-4069-8160-5aa99b76066a/collection/11521821-874a0773-818d-4f72-8f5e-f37c01a5a738?action=share&source=collection_link&creator=11521821"
+	},
+	"item": [
+		{
+			"name": "Auth",
+			"item": [
+				{
+					"name": "01 Login",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"var jsonData = pm.response.json();",
+									"if (jsonData.access_token) {",
+									"    pm.environment.set(\"access_token\", jsonData.access_token);",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"auth": {
+							"type": "noauth"
+						},
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"username\": \"admin\",\n    \"password\": \"fiap2026\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseURL}}:{{port}}/api/v1/auth/login",
+							"host": [
+								"{{baseURL}}"
+							],
+							"port": "{{port}}",
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"login"
+							]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "02 Me",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseURL}}:{{port}}/api/v1/auth/me",
+							"host": [
+								"{{baseURL}}"
+							],
+							"port": "{{port}}",
+							"path": [
+								"api",
+								"v1",
+								"auth",
+								"me"
+							]
+						}
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Health",
+			"item": [
+				{
+					"name": "03 Health Check",
+					"request": {
+						"auth": {
+							"type": "noauth"
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseURL}}:{{port}}/api/v1/health",
+							"host": [
+								"{{baseURL}}"
+							],
+							"port": "{{port}}",
+							"path": [
+								"api",
+								"v1",
+								"health"
+							]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "04 Model Info",
+					"request": {
+						"auth": {
+							"type": "noauth"
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseURL}}:{{port}}/api/v1/model/info",
+							"host": [
+								"{{baseURL}}"
+							],
+							"port": "{{port}}",
+							"path": [
+								"api",
+								"v1",
+								"model",
+								"info"
+							]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "05 Metrics",
+					"request": {
+						"auth": {
+							"type": "noauth"
+						},
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseURL}}:{{port}}/api/v1/metrics",
+							"host": [
+								"{{baseURL}}"
+							],
+							"port": "{{port}}",
+							"path": [
+								"api",
+								"v1",
+								"metrics"
+							]
+						}
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Training",
+			"item": [
+				{
+					"name": "06 Start Training",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"symbol\": \"DIS\",\n    \"start_date\": \"2018-01-01\",\n    \"end_date\": \"2024-12-31\",\n    \"activation\": null,\n    \"batch_size\": 32,\n    \"dropout\": 0.2,\n    \"early_stopping_patience\": 10,\n    \"epochs\": 100,\n    \"hidden_size\": 64,\n    \"learning_rate\": 0.001,\n    \"num_layers\": 2,\n    \"window_size\": 60,\n    \"overwrite\": false,\n    \"provider\": \"auto\"\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseURL}}:{{port}}/api/v1/training/start",
+							"host": [
+								"{{baseURL}}"
+							],
+							"port": "{{port}}",
+							"path": [
+								"api",
+								"v1",
+								"training",
+								"start"
+							]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "07 Training Status",
+					"protocolProfileBehavior": {
+						"disableBodyPruning": true
+					},
+					"request": {
+						"method": "GET",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseURL}}:{{port}}/api/v1/training/status",
+							"host": [
+								"{{baseURL}}"
+							],
+							"port": "{{port}}",
+							"path": [
+								"api",
+								"v1",
+								"training",
+								"status"
+							]
+						}
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Prediction",
+			"item": [
+				{
+					"name": "08 Predict",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"prices\": [\n        85.5,\n        86.2,\n        84.8,\n        87.1,\n        88.3,\n        86.9,\n        89.2,\n        90.1,\n        88.7,\n        91.3,\n        92.4,\n        90.8,\n        93.1,\n        94.2,\n        92.6,\n        95.3,\n        96.1,\n        94.8,\n        97.2,\n        98.3,\n        96.9,\n        99.1,\n        100.2,\n        98.7,\n        101.3,\n        102.1,\n        100.6,\n        103.2,\n        104.3,\n        102.8,\n        105.1,\n        106.2,\n        104.7,\n        107.3,\n        108.1,\n        106.8,\n        109.2,\n        110.3,\n        108.9,\n        111.1,\n        112.2,\n        110.7,\n        113.3,\n        114.1,\n        112.6,\n        115.2,\n        116.3,\n        114.8,\n        117.1,\n        118.2,\n        116.7,\n        119.3,\n        120.1,\n        118.6,\n        121.2,\n        122.3,\n        120.8,\n        123.1,\n        124.2,\n        122.7\n    ]\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseURL}}:{{port}}/api/v1/predict",
+							"host": [
+								"{{baseURL}}"
+							],
+							"port": "{{port}}",
+							"path": [
+								"api",
+								"v1",
+								"predict"
+							]
+						}
+					},
+					"response": []
+				}
+			]
+		},
+		{
+			"name": "Data",
+			"item": [
+				{
+					"name": "09 Stock Info",
+					"request": {
+						"method": "GET",
+						"header": [],
+						"url": {
+							"raw": "{{baseURL}}:{{port}}/api/v1/stock/AAPL/info",
+							"host": [
+								"{{baseURL}}"
+							],
+							"port": "{{port}}",
+							"path": [
+								"api",
+								"v1",
+								"stock",
+								"AAPL",
+								"info"
+							]
+						}
+					},
+					"response": []
+				},
+				{
+					"name": "10 Collect Data",
+					"request": {
+						"method": "POST",
+						"header": [],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n    \"provider\": \"auto\",\n    \"symbol\": \"AAPL\",\n    \"start_date\": \"2018-01-01\",\n    \"end_date\": \"2024-12-31\",\n    \"save_path\": null,\n    \"overwrite\": false\n}",
+							"options": {
+								"raw": {
+									"language": "json"
+								}
+							}
+						},
+						"url": {
+							"raw": "{{baseURL}}:{{port}}/api/v1/data/collect",
+							"host": [
+								"{{baseURL}}"
+							],
+							"port": "{{port}}",
+							"path": [
+								"api",
+								"v1",
+								"data",
+								"collect"
+							]
+						}
+					},
+					"response": []
+				}
+			]
+		}
+	],
+	"auth": {
+		"type": "bearer",
+		"bearer": [
+			{
+				"key": "token",
+				"value": "{{access_token}}",
+				"type": "string"
+			}
+		]
+	},
+	"event": [
+		{
+			"listen": "prerequest",
+			"script": {
+				"type": "text/javascript",
+				"packages": {},
+				"requests": {},
+				"exec": [
+					""
+				]
+			}
+		},
+		{
+			"listen": "test",
+			"script": {
+				"type": "text/javascript",
+				"packages": {},
+				"requests": {},
+				"exec": [
+					""
+				]
+			}
+		}
+	]
+}

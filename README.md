@@ -41,8 +41,9 @@ Use the REST API to train models with full monitoring, Swagger documentation, an
 
 ```bash
 # Train a model using the API
-curl -X POST "http://localhost:8000/training/start" \
+curl -X POST "http://localhost:8000/api/v1/training/start" \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -d '{
     "symbol": "DIS",
     "start_date": "2018-01-01",
@@ -123,32 +124,34 @@ The API requires authentication for protected endpoints. Use the following crede
 
 1. **Login to get a JWT token**:
 ```bash
-curl -X POST "http://localhost:8000/auth/login" \
+curl -X POST "http://localhost:8000/api/v1/auth/login" \
   -H "Content-Type: application/json" \
   -d '{"username": "admin", "password": "fiap2026"}'
 ```
 
 2. **Use the token in API requests**:
 ```bash
-curl -X GET "http://localhost:8000/predict" \
+curl -X POST "http://localhost:8000/api/v1/predict" \
   -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"prices": [85.5, 86.2, 84.8, 87.1, 88.3, 86.9]}'
+  -d '{"prices": [85.5, 86.2, 84.8, 87.1, 88.3, 86.9, ...]}'
 ```
 
 3. **Access Swagger UI**: Visit http://localhost:8000/docs and click "Authorize" to enter your Bearer token.
 
-**Note**: The root endpoint (`/`) and authentication endpoints (`/auth/*`) are publicly accessible. All other endpoints require authentication.
+**Note**: The root endpoint (`/`) and authentication endpoints (`/api/v1/auth/*`) are publicly accessible. All other endpoints require authentication.
 
 ---
 
 ## 📡 API Endpoints
 
+All API endpoints are versioned under `/api/v1/`.
+
 ### Authentication
 
 #### Login
 ```bash
-POST /auth/login
+POST /api/v1/auth/login
 ```
 Authenticate user and return JWT token.
 
@@ -170,25 +173,26 @@ Authenticate user and return JWT token.
 
 #### Get Current User
 ```bash
-GET /auth/me
+GET /api/v1/auth/me
 Authorization: Bearer <token>
 ```
 Get information about the currently authenticated user.
 
 ### Health Check
 ```bash
-GET /health
+GET /api/v1/health
 ```
 
 ### Model Information
 ```bash
-GET /model/info
+GET /api/v1/model/info
 ```
 
 ### Make Prediction
 ```bash
-POST /predict
+POST /api/v1/predict
 Content-Type: application/json
+Authorization: Bearer <token>
 
 {
     "prices": [
@@ -208,20 +212,24 @@ Content-Type: application/json
     "predicted_price": 106.42,
     "input_prices_count": 60,
     "window_size": 60,
+    "training_id": "DIS_20241216_103000",
     "timestamp": "2024-12-16T10:30:00"
 }
 ```
 
+The `training_id` field identifies which trained model was used for the prediction.
+
 ### Stock Information
 ```bash
-GET /stock/{symbol}/info
+GET /api/v1/stock/{symbol}/info
+Authorization: Bearer <token>
 ```
 
 Returns basic information about a stock symbol and data availability.
 
 **Example:**
 ```bash
-GET /stock/AAPL/info
+GET /api/v1/stock/AAPL/info
 ```
 
 **Response:**
@@ -240,8 +248,9 @@ GET /stock/AAPL/info
 
 ### Data Collection
 ```bash
-POST /data/collect
+POST /api/v1/data/collect
 Content-Type: application/json
+Authorization: Bearer <token>
 
 {
     "provider": "auto",
@@ -269,8 +278,9 @@ Collect historical stock data and save it to a CSV file. This endpoint fetches d
 
 **Example:**
 ```bash
-curl -X POST "http://localhost:8000/data/collect" \
+curl -X POST "http://localhost:8000/api/v1/data/collect" \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -d '{
     "symbol": "AAPL",
     "start_date": "2018-01-01",
@@ -298,7 +308,8 @@ curl -X POST "http://localhost:8000/data/collect" \
 
 ### Training Status
 ```bash
-GET /training/status
+GET /api/v1/training/status
+Authorization: Bearer <token>
 ```
 
 Check the status of any ongoing training job.
@@ -319,14 +330,16 @@ Check the status of any ongoing training job.
         "MAPE": 0.0234,
         "R2": 0.9876
     },
+    "training_id": "DIS_20241216_103000",
     "timestamp": "2024-12-16T10:30:00"
 }
 ```
 
 ### Start Training
 ```bash
-POST /training/start
+POST /api/v1/training/start
 Content-Type: application/json
+Authorization: Bearer <token>
 
 {
     "symbol": "DIS",
@@ -347,8 +360,9 @@ Content-Type: application/json
 
 **Minimal Example (Required fields only):**
 ```bash
-curl -X POST "http://localhost:8000/training/start" \
+curl -X POST "http://localhost:8000/api/v1/training/start" \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -d '{
     "symbol": "AAPL",
     "start_date": "2018-01-01",
@@ -358,8 +372,9 @@ curl -X POST "http://localhost:8000/training/start" \
 
 **Example with Custom Data Path:**
 ```bash
-curl -X POST "http://localhost:8000/training/start" \
+curl -X POST "http://localhost:8000/api/v1/training/start" \
   -H "Content-Type: application/json" \
+  -H "Authorization: Bearer YOUR_JWT_TOKEN" \
   -d '{
     "symbol": "DIS",
     "start_date": "2018-01-01",
@@ -442,7 +457,7 @@ To properly support multiple stock symbols, the system should be enhanced with:
 
 ### Prometheus Metrics
 ```bash
-GET /metrics
+GET /api/v1/metrics
 ```
 
 Additional training metrics available:
@@ -457,8 +472,27 @@ Additional training metrics available:
 
 ```
 fiap_5mlt_tc4/
-├── api/
-│   └── app.py                    # FastAPI application with all endpoints
+├── api/                          # API layer (FastAPI)
+│   ├── app.py                    # FastAPI application entry point
+│   ├── core/                     # Core utilities
+│   │   ├── config.py             # Centralized configuration
+│   │   ├── dependencies.py       # FastAPI dependencies (auth)
+│   │   ├── metrics.py            # Prometheus metrics
+│   │   └── state.py              # Global state management
+│   ├── routes/                   # API route modules
+│   │   ├── auth.py               # Authentication endpoints
+│   │   ├── data.py               # Data collection endpoints
+│   │   ├── health.py             # Health check endpoints
+│   │   ├── prediction.py         # Prediction endpoints
+│   │   └── training.py           # Training endpoints
+│   ├── schemas/                  # Pydantic schemas
+│   │   ├── auth.py               # Authentication models
+│   │   ├── data.py               # Data collection models
+│   │   ├── health.py             # Health check models
+│   │   ├── prediction.py         # Prediction models
+│   │   └── training.py           # Training models
+│   └── services/                 # Business logic services
+│       └── auth.py               # Authentication service
 ├── src/                          # Main source code (modular architecture)
 │   ├── __init__.py               # Package initialization with logging
 │   ├── data_collection/          # Data collection module

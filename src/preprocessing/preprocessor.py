@@ -4,7 +4,9 @@ Main Preprocessor Module
 Orchestrates the complete preprocessing pipeline using modular components.
 """
 
+import json
 import pickle
+from dataclasses import asdict
 from pathlib import Path
 from typing import Dict, Optional, Tuple, Union
 
@@ -12,7 +14,16 @@ import numpy as np
 import pandas as pd
 from loguru import logger
 
-from .config import PreprocessingConfig
+from .config import (
+    DataCleaningConfig,
+    FillMethod,
+    OutlierMethod,
+    PreprocessingConfig,
+    ScalerType,
+    ScalingConfig,
+    SequenceConfig,
+    ValidationConfig,
+)
 from .data_cleaning import DataCleaner
 from .scaling import DataScaler
 from .sequence_creation import SequenceCreator
@@ -168,12 +179,92 @@ class ModularStockDataPreprocessor:
         """
         return self.scaler.inverse_transform_target(scaled_values)
 
-    def save(self, path: Union[str, Path]) -> Path:
+    def _config_to_dict(self) -> dict:
         """
-        Save the preprocessor state to disk.
+        Convert config to JSON-serializable dictionary.
+
+        Handles nested dataclasses and enums properly.
+
+        Returns:
+            JSON-serializable dictionary
+        """
+
+        def _serialize_value(value):
+            """Recursively serialize values."""
+            if hasattr(value, "value"):  # Enum
+                return value.value
+            elif hasattr(value, "__dict__"):  # Dataclass
+                return {k: _serialize_value(v) for k, v in value.__dict__.items()}
+            elif isinstance(value, (list, tuple)):
+                return [_serialize_value(v) for v in value]
+            else:
+                return value
+
+        return _serialize_value(self.config)
+
+    def _dict_to_config(self, data: dict) -> PreprocessingConfig:
+        """
+        Reconstruct config from dictionary.
 
         Args:
-            path: Path to save the preprocessor
+            data: Dictionary with config data
+
+        Returns:
+            PreprocessingConfig instance
+        """
+        # Reconstruct nested configs with proper enum handling
+        cleaning_data = data.get("cleaning", {})
+        cleaning_config = DataCleaningConfig(
+            fill_method=FillMethod(cleaning_data.get("fill_method", "ffill")),
+            drop_remaining_na=cleaning_data.get("drop_remaining_na", True),
+            outlier_method=OutlierMethod(cleaning_data.get("outlier_method", "iqr")),
+            outlier_threshold=cleaning_data.get("outlier_threshold", 3.0),
+            cap_outliers=cleaning_data.get("cap_outliers", True),
+            date_column=cleaning_data.get("date_column", "Date"),
+            sort_by_date=cleaning_data.get("sort_by_date", True),
+            price_columns=cleaning_data.get("price_columns"),
+        )
+
+        scaling_data = data.get("scaling", {})
+        scaling_config = ScalingConfig(
+            scaler_type=ScalerType(scaling_data.get("scaler_type", "minmax")),
+            feature_range=tuple(scaling_data.get("feature_range", [0, 1])),
+        )
+
+        sequence_data = data.get("sequence", {})
+        sequence_config = SequenceConfig(
+            window_size=sequence_data.get("window_size", 60),
+            step_size=sequence_data.get("step_size", 1),
+        )
+
+        validation_data = data.get("validation", {})
+        validation_config = ValidationConfig(
+            min_samples_required=validation_data.get("min_samples_required", 100),
+            check_stationarity=validation_data.get("check_stationarity", True),
+            check_autocorrelation=validation_data.get("check_autocorrelation", True),
+            max_missing_percentage=validation_data.get("max_missing_percentage", 0.1),
+        )
+
+        return PreprocessingConfig(
+            feature_columns=data.get("feature_columns"),
+            target_column=data.get("target_column", "Close"),
+            train_ratio=data.get("train_ratio", 0.7),
+            val_ratio=data.get("val_ratio", 0.15),
+            cleaning=cleaning_config,
+            scaling=scaling_config,
+            sequence=sequence_config,
+            validation=validation_config,
+        )
+
+    def save(self, path: Union[str, Path]) -> Path:
+        """
+        Save the preprocessor state to disk using JSON format.
+
+        Uses JSON for security - avoids pickle deserialization vulnerabilities.
+        Maintains backward compatibility by checking file extension.
+
+        Args:
+            path: Path to save the preprocessor (.json recommended, .pkl supported for legacy)
 
         Returns:
             Path to the saved file
@@ -181,16 +272,29 @@ class ModularStockDataPreprocessor:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Save component states
+        # Prepare state with JSON-serializable data
         state = {
-            "config": self.config.__dict__,
+            "version": "2.0",  # Version for future compatibility
+            "config": self._config_to_dict(),
             "scaler_state": self.scaler.save_state(),
             "preprocessing_stats": self.preprocessing_stats,
             "_is_fitted": self._is_fitted,
         }
 
-        with open(path, "wb") as f:
-            pickle.dump(state, f)
+        # Save based on extension (prefer JSON, support legacy pickle)
+        if path.suffix == ".pkl":
+            logger.warning(
+                "Saving with pickle format (.pkl) is deprecated. "
+                "Consider using .json extension for better security."
+            )
+            with open(path, "wb") as f:
+                pickle.dump(state, f)
+        else:
+            # Default to JSON (more secure)
+            json_path = path.with_suffix(".json") if path.suffix == ".pkl" else path
+            with open(json_path, "w") as f:
+                json.dump(state, f, indent=2)
+            path = json_path
 
         logger.info(f"Preprocessor saved to {path}")
         return path
@@ -200,30 +304,68 @@ class ModularStockDataPreprocessor:
         """
         Load a preprocessor from disk.
 
+        Supports both JSON (preferred) and legacy pickle formats.
+
         Args:
             path: Path to the saved preprocessor
 
         Returns:
             Loaded StockDataPreprocessor instance
         """
-        with open(path, "rb") as f:
-            state = pickle.load(f)
+        path = Path(path)
 
-        # Recreate configuration
-        config = PreprocessingConfig(**state["config"])
+        # Try JSON first, then pickle for backward compatibility
+        json_path = path.with_suffix(".json")
+        pkl_path = path.with_suffix(".pkl")
 
-        # Create instance
-        preprocessor = cls(config)
+        if json_path.exists():
+            with open(json_path, "r") as f:
+                state = json.load(f)
+        elif pkl_path.exists():
+            logger.warning(
+                f"Loading from pickle format ({pkl_path}). "
+                "Consider re-saving in JSON format for better security."
+            )
+            with open(pkl_path, "rb") as f:
+                state = pickle.load(f)
+        elif path.exists():
+            # Try to detect format from content
+            with open(path, "rb") as f:
+                first_byte = f.read(1)
+            if first_byte == b"{":
+                with open(path, "r") as f:
+                    state = json.load(f)
+            else:
+                with open(path, "rb") as f:
+                    state = pickle.load(f)
+        else:
+            raise FileNotFoundError(f"Preprocessor file not found: {path}")
+
+        # Create instance with reconstructed config
+        instance = cls.__new__(cls)
+
+        # Handle both old and new format
+        if "version" in state and state["version"] >= "2.0":
+            instance.config = instance._dict_to_config(state["config"])
+        else:
+            # Legacy format - direct dataclass reconstruction
+            instance.config = PreprocessingConfig(**state["config"])
+
+        # Initialize components
+        instance.validator = DataValidator(instance.config.validation)
+        instance.cleaner = DataCleaner(instance.config.cleaning)
+        instance.scaler = DataScaler(instance.config.scaling)
+        instance.sequence_creator = SequenceCreator(instance.config.sequence)
 
         # Restore scaler state
-        preprocessor.scaler.load_state(state["scaler_state"])
+        instance.scaler.load_state(state["scaler_state"])
 
         # Restore other state
-        preprocessor.preprocessing_stats = state["preprocessing_stats"]
-        preprocessor._is_fitted = state["_is_fitted"]
+        instance.preprocessing_stats = state["preprocessing_stats"]
+        instance._is_fitted = state["_is_fitted"]
 
         logger.info(f"Preprocessor loaded from {path}")
-        return preprocessor
+        return instance
 
     def get_config(self) -> dict:
         """
