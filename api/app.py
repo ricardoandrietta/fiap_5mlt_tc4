@@ -97,18 +97,121 @@ model: Optional[LSTMStockPredictor] = None
 preprocessor: Optional[ModularStockDataPreprocessor] = None
 model_info: dict = {}
 
-# Training state management
-training_status = {
-    "status": "idle",  # idle, training, completed, failed
-    "progress": 0.0,
-    "current_epoch": 0,
-    "total_epochs": 0,
-    "best_val_loss": None,
-    "train_loss": None,
-    "val_loss": None,
-    "start_time": None,
-    "error_message": None,
-}
+
+# ============================================================================
+# Training Status Manager
+# ============================================================================
+
+class TrainingStatusManager:
+    """
+    Thread-safe manager for training status.
+
+    Provides atomic read/write operations for training state.
+    In production, this could be backed by Redis for multi-worker support.
+    """
+
+    def __init__(self):
+        """Initialize with default idle state."""
+        import threading
+        self._lock = threading.Lock()
+        self._status = {
+            "status": "idle",  # idle, training, completed, failed
+            "progress": 0.0,
+            "current_epoch": 0,
+            "total_epochs": 0,
+            "best_val_loss": None,
+            "train_loss": None,
+            "val_loss": None,
+            "start_time": None,
+            "error_message": None,
+            "evaluation_metrics": None,
+        }
+
+    def get(self) -> dict:
+        """
+        Get a copy of the current training status.
+
+        Returns:
+            Dictionary with current training state
+        """
+        with self._lock:
+            return self._status.copy()
+
+    def update(self, **kwargs) -> None:
+        """
+        Update training status with provided values.
+
+        Args:
+            **kwargs: Key-value pairs to update
+        """
+        with self._lock:
+            self._status.update(kwargs)
+
+    def reset(self) -> None:
+        """Reset training status to idle state."""
+        with self._lock:
+            self._status = {
+                "status": "idle",
+                "progress": 0.0,
+                "current_epoch": 0,
+                "total_epochs": 0,
+                "best_val_loss": None,
+                "train_loss": None,
+                "val_loss": None,
+                "start_time": None,
+                "error_message": None,
+                "evaluation_metrics": None,
+            }
+
+    def is_training(self) -> bool:
+        """Check if training is currently in progress."""
+        with self._lock:
+            return self._status["status"] == "training"
+
+    def start_training(self, total_epochs: int) -> None:
+        """
+        Initialize state for a new training run.
+
+        Args:
+            total_epochs: Total number of epochs to train
+        """
+        with self._lock:
+            self._status = {
+                "status": "training",
+                "progress": 0.0,
+                "current_epoch": 0,
+                "total_epochs": total_epochs,
+                "best_val_loss": None,
+                "train_loss": None,
+                "val_loss": None,
+                "start_time": datetime.now(),
+                "error_message": None,
+                "evaluation_metrics": None,
+            }
+
+    def complete(self) -> None:
+        """Mark training as completed."""
+        with self._lock:
+            self._status["status"] = "completed"
+            self._status["progress"] = 100.0
+
+    def fail(self, error_message: str) -> None:
+        """
+        Mark training as failed.
+
+        Args:
+            error_message: Description of the error
+        """
+        with self._lock:
+            self._status["status"] = "failed"
+            self._status["error_message"] = error_message
+
+
+# Global training status manager instance
+training_manager = TrainingStatusManager()
+
+# Legacy compatibility - will be deprecated
+training_status = training_manager._status
 
 # ============================================================================
 # Prometheus Metrics
@@ -575,11 +678,12 @@ class UserLogin(BaseModel):
 # ============================================================================
 
 def update_training_status(updates: dict):
-    """Atomically update training status by replacing the entire dictionary."""
-    global training_status
-    new_status = training_status.copy()
-    new_status.update(updates)
-    training_status = new_status
+    """
+    Update training status using the thread-safe manager.
+
+    This is a compatibility wrapper around training_manager.update().
+    """
+    training_manager.update(**updates)
 
 # ============================================================================
 # Authentication Utilities
@@ -984,8 +1088,8 @@ async def get_training_status(current_user: User = Depends(get_current_active_us
 
     Returns the status of any ongoing or recently completed training job.
     """
-    # Atomic read - copy the current status
-    current_status = training_status.copy()
+    # Thread-safe read of current status
+    current_status = training_manager.get()
 
     return TrainingStatusResponse(
         status=current_status["status"],
@@ -1000,27 +1104,13 @@ async def get_training_status(current_user: User = Depends(get_current_active_us
     )
 
 
-def run_training_background(
-    request: TrainingRequest,
-    training_status: dict
-):
+def run_training_background(request: TrainingRequest):
     """Run training in background and update status."""
     global model, preprocessor, model_info
 
     try:
-        # Update training status
-        update_training_status({
-            "status": "training",
-            "progress": 0.0,
-            "current_epoch": 0,
-            "total_epochs": request.epochs,
-            "best_val_loss": None,
-            "train_loss": None,
-            "val_loss": None,
-            "evaluation_metrics": None,
-            "start_time": datetime.now(),
-            "error_message": None,
-        })
+        # Initialize training state
+        training_manager.start_training(total_epochs=request.epochs)
 
         TRAINING_COUNT.inc()
         start_time = time.perf_counter()
@@ -1183,7 +1273,7 @@ def run_training_background(
                         k: float(v) for k, v in evaluation_results["metrics"].items()
                     }
                 })
-                logger.info(f"Model evaluation completed. Metrics: {training_status['evaluation_metrics']}")
+                logger.info(f"Model evaluation completed. Metrics: {training_manager.get()['evaluation_metrics']}")
 
                 # Log key metrics for monitoring
                 if "MAE" in evaluation_results["metrics"]:
@@ -1243,11 +1333,8 @@ def run_training_background(
         # Calculate training duration
         training_duration = time.perf_counter() - start_time
 
-        # Update final status
-        update_training_status({
-            "status": "completed",
-            "progress": 100.0,
-        })
+        # Mark training as completed
+        training_manager.complete()
 
         TRAINING_SUCCESS_COUNT.inc()
         TRAINING_DURATION.observe(training_duration)
@@ -1259,10 +1346,7 @@ def run_training_background(
 
     except Exception as e:
         logger.error(f"Background training failed: {e}")
-        update_training_status({
-            "status": "failed",
-            "error_message": str(e),
-        })
+        training_manager.fail(str(e))
         TRAINING_FAILURE_COUNT.inc()
 
 
@@ -1278,17 +1362,15 @@ async def start_training(
     This endpoint will start training in the background and return immediately.
     Use GET /training/status to monitor progress.
     """
-    global training_status
-
     # Check if training is already in progress
-    if training_status["status"] == "training":
+    if training_manager.is_training():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Training is already in progress. Please wait for completion or check status.",
         )
 
     # Start training in background
-    background_tasks.add_task(run_training_background, request, training_status)
+    background_tasks.add_task(run_training_background, request)
 
     # Return immediately
     return TrainingStartResponse(
