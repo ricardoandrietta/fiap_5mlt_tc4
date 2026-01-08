@@ -13,7 +13,7 @@ import torch.nn as nn
 from loguru import logger
 from torch.utils.data import DataLoader, TensorDataset
 
-from ..models import LSTMStockPredictor
+from ..models import LSTMStockPredictor, save_model
 from .callbacks import BaseCallback, EarlyStoppingCallback, ModelCheckpointCallback, ProgressBarCallback
 from .config import OptimizerConfig, SchedulerConfig, TrainingConfig
 from .dto import TrainingResult
@@ -319,7 +319,6 @@ class StockModelTrainer:
         
         # Save final model if path provided
         if model_save_path:
-            from ..models import save_model
             save_model(
                 self.model,
                 model_save_path,
