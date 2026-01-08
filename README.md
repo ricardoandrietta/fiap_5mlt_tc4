@@ -701,6 +701,70 @@ docker-compose up -d
 - Training progress logs
 - Error and exception logs
 
+### Distributed Tracing Spans
+
+The application includes detailed custom spans for training and prediction pipelines, enabling deep observability into ML operations.
+
+#### Training Pipeline Spans
+
+```
+training.pipeline                    # Parent span for entire training process
+├── training.data_collection         # Stock data fetching
+├── training.preprocessing           # Data preparation and splitting
+├── training.model_initialization    # LSTM model and trainer setup
+├── training.training_loop           # Main training loop
+│   └── training.epoch              # Per-epoch operations (repeated)
+│       ├── training.epoch.train    # Forward pass and backpropagation
+│       └── training.epoch.validate # Validation step
+├── training.evaluation              # Model evaluation on test set
+└── training.save_model              # Model and preprocessor persistence
+```
+
+| Span | Key Attributes |
+|------|----------------|
+| `training.pipeline` | `training.id`, `training.symbol`, `training.epochs`, `training.batch_size`, `training.learning_rate`, `training.window_size`, `training.duration_seconds`, `training.success` |
+| `training.data_collection` | `data.symbol`, `data.start_date`, `data.end_date`, `data.provider`, `data.rows_collected` |
+| `training.preprocessing` | `preprocessing.window_size`, `preprocessing.train_samples`, `preprocessing.val_samples`, `preprocessing.test_samples` |
+| `training.model_initialization` | `model.input_size`, `model.hidden_size`, `model.num_layers`, `model.dropout`, `model.parameters_count` |
+| `training.training_loop` | `training.total_epochs`, `training.actual_epochs`, `training.best_val_loss`, `training.best_epoch` |
+| `training.epoch` | `epoch.number`, `epoch.train_loss`, `epoch.val_loss`, `epoch.is_best` |
+| `training.epoch.train` | `loss` |
+| `training.epoch.validate` | `loss` |
+| `training.evaluation` | `metrics.mae`, `metrics.rmse`, `metrics.mape`, `metrics.r2` |
+| `training.save_model` | `save.model_path`, `save.preprocessor_path`, `save.success` |
+
+#### Prediction Pipeline Spans
+
+```
+prediction.pipeline                  # Parent span for entire prediction
+├── prediction.load_resources        # Model and preprocessor loading
+├── prediction.validate_input        # Input validation
+├── prediction.prepare_input         # Price array preparation
+├── prediction.scale_input           # MinMax scaling
+├── prediction.reshape_tensor        # Tensor creation for LSTM
+├── prediction.model_inference       # LSTM forward pass
+└── prediction.inverse_transform     # Output denormalization
+```
+
+| Span | Key Attributes |
+|------|----------------|
+| `prediction.pipeline` | `prediction.input_prices_count`, `prediction.user`, `prediction.window_size`, `prediction.predicted_price`, `prediction.latency_ms`, `prediction.model_training_id`, `prediction.success` |
+| `prediction.load_resources` | `model.loaded`, `model.training_id` |
+| `prediction.validate_input` | `input.prices_count`, `input.required_window_size`, `validation.passed` |
+| `prediction.prepare_input` | `input.price_min`, `input.price_max`, `input.price_mean` |
+| `prediction.scale_input` | `scaled.min`, `scaled.max` |
+| `prediction.reshape_tensor` | `tensor.shape`, `tensor.device` |
+| `prediction.model_inference` | `output.scaled_value` |
+| `prediction.inverse_transform` | `output.predicted_price` |
+
+#### Viewing Traces in SigNoz
+
+1. Access SigNoz UI at http://localhost:8080
+2. Navigate to **Traces** in the left sidebar
+3. Filter by service name: `lstm-stock-predictor`
+4. Click on a trace to see the full span hierarchy
+5. Use the **Attributes** tab to inspect span attributes
+
 ### Customizing OTEL Endpoint
 
 To use an external SigNoz instance instead of the bundled one:
