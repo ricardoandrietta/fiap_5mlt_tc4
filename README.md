@@ -14,7 +14,7 @@ This project implements a complete machine learning pipeline for predicting stoc
 - **LSTM Model**: PyTorch-based neural network for time series prediction
 - **REST API**: FastAPI application with Swagger docs for predictions and training
 - **Model Training**: API endpoints for training new models with progress monitoring and smart data reuse
-- **Monitoring**: Prometheus + Grafana for performance tracking
+- **Observability**: SigNoz for distributed tracing, metrics, and logs
 - **MLflow**: Experiment tracking and model versioning
 
 ---
@@ -106,12 +106,11 @@ print(f'Training complete! Best val loss: {result.best_val_loss:.6f}')
 "
 ```
 
-### 3. Access the API
+### 3. Access the Services
 
 - **API**: http://localhost:8000
 - **Swagger Docs**: http://localhost:8000/docs
-- **Grafana**: http://localhost:3000 (admin/admin)
-- **Prometheus**: http://localhost:9090
+- **SigNoz**: http://localhost:8080
 
 ### 4. Authentication
 
@@ -544,13 +543,15 @@ fiap_5mlt_tc4/
 │   ├── models/                   # Saved models and preprocessors
 │   ├── processed/                # Intermediate processed data
 │   └── raw/                      # Raw collected CSV data
-├── monitoring/                   # Monitoring and observability
-│   ├── grafana/
-│   │   ├── dashboards/
-│   │   │   └── dashboard.yml     # Grafana dashboard configuration
-│   │   └── datasources/
-│   │       └── prometheus.yml    # Prometheus datasource config
-│   └── prometheus.yml            # Prometheus configuration
+├── resources/                    # Postman collections and environments
+│   ├── FIAP Deep Learning.postman_collection.json
+│   └── FIAP-Local.postman_environment.json
+├── signoz/                       # SigNoz observability configuration
+│   ├── clickhouse/               # ClickHouse configuration files
+│   ├── dashboards/               # Custom SigNoz dashboards
+│   ├── otel-collector-config.yaml
+│   ├── otel-collector-opamp-config.yaml
+│   └── prometheus.yml
 ├── tests/                        # Test suite
 │   ├── conftest.py               # Test configuration and fixtures
 │   └── unit/                     # Unit tests
@@ -652,25 +653,126 @@ The model is evaluated using:
 
 ---
 
-## 🔍 Monitoring
+## 🔍 Observability with SigNoz
 
-### Prometheus Metrics
+The application uses OpenTelemetry for observability, sending traces, metrics, and logs to SigNoz. The complete SigNoz stack is included in the docker-compose.yml.
 
+### Running the Stack
+
+Start all services (app + SigNoz):
+
+```bash
+docker-compose up -d
+```
+
+### Access Points
+
+- **API**: http://localhost:8000
+- **SigNoz UI**: http://localhost:8080
+- **OTEL Collector gRPC**: localhost:4317
+- **OTEL Collector HTTP**: localhost:4318
+
+### SigNoz Stack Components
+
+| Service | Description |
+|---------|-------------|
+| `signoz` | SigNoz Query Service and UI |
+| `signoz-otel-collector` | OpenTelemetry Collector |
+| `signoz-clickhouse` | ClickHouse database for traces/metrics/logs |
+| `signoz-zookeeper` | Coordination service for ClickHouse |
+
+### Available Telemetry
+
+**Traces:**
+- HTTP request traces with timing and status
+- Database queries and external API calls
+- Training pipeline execution
+
+**Metrics (via OpenTelemetry):**
 - `http_requests_total` - Total HTTP requests
 - `http_request_duration_seconds` - Request latency
 - `predictions_total` - Total predictions made
 - `prediction_duration_seconds` - Prediction latency
-- `model_loaded` - Model load status
+- `training_jobs_total` - Training jobs initiated
+- `training_duration_seconds` - Training duration
 
-### Grafana Dashboard
+**Logs:**
+- Application logs with structured context
+- Training progress logs
+- Error and exception logs
 
-Access Grafana at http://localhost:3000 with credentials `admin/admin`.
+### Distributed Tracing Spans
 
-Pre-configured dashboards include:
-- API Request Rate
-- Prediction Latency
-- Error Rate
-- System Resources
+The application includes detailed custom spans for training and prediction pipelines, enabling deep observability into ML operations.
+
+#### Training Pipeline Spans
+
+```
+training.pipeline                    # Parent span for entire training process
+├── training.data_collection         # Stock data fetching
+├── training.preprocessing           # Data preparation and splitting
+├── training.model_initialization    # LSTM model and trainer setup
+├── training.training_loop           # Main training loop
+│   └── training.epoch              # Per-epoch operations (repeated)
+│       ├── training.epoch.train    # Forward pass and backpropagation
+│       └── training.epoch.validate # Validation step
+├── training.evaluation              # Model evaluation on test set
+└── training.save_model              # Model and preprocessor persistence
+```
+
+| Span | Key Attributes |
+|------|----------------|
+| `training.pipeline` | `training.id`, `training.symbol`, `training.epochs`, `training.batch_size`, `training.learning_rate`, `training.window_size`, `training.duration_seconds`, `training.success` |
+| `training.data_collection` | `data.symbol`, `data.start_date`, `data.end_date`, `data.provider`, `data.rows_collected` |
+| `training.preprocessing` | `preprocessing.window_size`, `preprocessing.train_samples`, `preprocessing.val_samples`, `preprocessing.test_samples` |
+| `training.model_initialization` | `model.input_size`, `model.hidden_size`, `model.num_layers`, `model.dropout`, `model.parameters_count` |
+| `training.training_loop` | `training.total_epochs`, `training.actual_epochs`, `training.best_val_loss`, `training.best_epoch` |
+| `training.epoch` | `epoch.number`, `epoch.train_loss`, `epoch.val_loss`, `epoch.is_best` |
+| `training.epoch.train` | `loss` |
+| `training.epoch.validate` | `loss` |
+| `training.evaluation` | `metrics.mae`, `metrics.rmse`, `metrics.mape`, `metrics.r2` |
+| `training.save_model` | `save.model_path`, `save.preprocessor_path`, `save.success` |
+
+#### Prediction Pipeline Spans
+
+```
+prediction.pipeline                  # Parent span for entire prediction
+├── prediction.load_resources        # Model and preprocessor loading
+├── prediction.validate_input        # Input validation
+├── prediction.prepare_input         # Price array preparation
+├── prediction.scale_input           # MinMax scaling
+├── prediction.reshape_tensor        # Tensor creation for LSTM
+├── prediction.model_inference       # LSTM forward pass
+└── prediction.inverse_transform     # Output denormalization
+```
+
+| Span | Key Attributes |
+|------|----------------|
+| `prediction.pipeline` | `prediction.input_prices_count`, `prediction.user`, `prediction.window_size`, `prediction.predicted_price`, `prediction.latency_ms`, `prediction.model_training_id`, `prediction.success` |
+| `prediction.load_resources` | `model.loaded`, `model.training_id` |
+| `prediction.validate_input` | `input.prices_count`, `input.required_window_size`, `validation.passed` |
+| `prediction.prepare_input` | `input.price_min`, `input.price_max`, `input.price_mean` |
+| `prediction.scale_input` | `scaled.min`, `scaled.max` |
+| `prediction.reshape_tensor` | `tensor.shape`, `tensor.device` |
+| `prediction.model_inference` | `output.scaled_value` |
+| `prediction.inverse_transform` | `output.predicted_price` |
+
+#### Viewing Traces in SigNoz
+
+1. Access SigNoz UI at http://localhost:8080
+2. Navigate to **Traces** in the left sidebar
+3. Filter by service name: `lstm-stock-predictor`
+4. Click on a trace to see the full span hierarchy
+5. Use the **Attributes** tab to inspect span attributes
+
+### Customizing OTEL Endpoint
+
+To use an external SigNoz instance instead of the bundled one:
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://your-signoz-host:4318
+docker-compose up -d app
+```
 
 ---
 
@@ -742,7 +844,7 @@ The test suite covers all modular components with comprehensive unit tests:
 | Experiment Tracking | MLflow |
 | Visualization | Matplotlib, Seaborn, Plotly |
 | Data Source | yfinance |
-| Monitoring | Prometheus + Grafana |
+| Observability | SigNoz (OpenTelemetry) |
 | Containerization | Docker + Docker Compose |
 
 ---
