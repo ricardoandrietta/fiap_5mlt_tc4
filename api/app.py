@@ -32,15 +32,36 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 
-# OpenTelemetry imports
+# OpenTelemetry imports and configuration
 try:
+    from opentelemetry import trace
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
     from opentelemetry.instrumentation.requests import RequestsInstrumentor
     from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+
+    # Configure TracerProvider if not already configured (needed for uvicorn --reload)
+    if not isinstance(trace.get_tracer_provider(), TracerProvider):
+        resource = Resource.create({
+            "service.name": os.getenv("OTEL_SERVICE_NAME", "lstm-stock-predictor")
+        })
+        provider = TracerProvider(resource=resource)
+
+        # Configure OTLP exporter
+        otlp_endpoint = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://localhost:4318")
+        otlp_exporter = OTLPSpanExporter(endpoint=f"{otlp_endpoint}/v1/traces")
+        provider.add_span_processor(BatchSpanProcessor(otlp_exporter))
+
+        trace.set_tracer_provider(provider)
+        logger.info(f"OpenTelemetry TracerProvider configured with endpoint: {otlp_endpoint}")
+
     OPENTELEMETRY_AVAILABLE = True
-except ImportError:
+except ImportError as e:
     OPENTELEMETRY_AVAILABLE = False
-    logger.warning("OpenTelemetry instrumentation not available")
+    logger.warning(f"OpenTelemetry instrumentation not available: {e}")
 
 # Add src to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -539,7 +560,7 @@ class UserLogin(BaseModel):
             "examples": [
                 {
                     "username": "admin",
-                    "password": "fiap2026"
+                    "password": "your-password-here"
                 }
             ]
         }
@@ -589,17 +610,29 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
 def authenticate_user(username: str, password: str) -> Optional[User]:
     """
     Authenticate a user.
-    For demo purposes, using hardcoded credentials.
-    In production, this should query a database.
-    """
-    # Demo credentials
-    DEMO_USERNAME = "admin"
-    DEMO_PASSWORD = "fiap2026"
 
-    if username == DEMO_USERNAME and password == DEMO_PASSWORD:
+    Credentials are loaded from environment variables:
+    - API_ADMIN_USERNAME: Admin username (default: admin)
+    - API_ADMIN_PASSWORD: Admin password (required in production)
+    - API_ADMIN_EMAIL: Admin email (default: admin@example.com)
+
+    In production, this should be replaced with a proper user database.
+    """
+    admin_username = os.getenv("API_ADMIN_USERNAME", "admin")
+    admin_password = os.getenv("API_ADMIN_PASSWORD")
+    admin_email = os.getenv("API_ADMIN_EMAIL", "admin@example.com")
+
+    if admin_password is None:
+        logger.warning(
+            "API_ADMIN_PASSWORD not set. Using default password. "
+            "This is insecure and should not be used in production."
+        )
+        admin_password = "changeme"
+
+    if username == admin_username and password == admin_password:
         return User(
-            username=DEMO_USERNAME,
-            email="admin@example.com",
+            username=admin_username,
+            email=admin_email,
             full_name="Administrator",
             disabled=False
         )
