@@ -110,7 +110,7 @@ print(f'Training complete! Best val loss: {result.best_val_loss:.6f}')
 
 - **API**: http://localhost:8000
 - **Swagger Docs**: http://localhost:8000/docs
-- **SigNoz** (if running with `--profile signoz`): http://localhost:8080
+- **SigNoz**: http://localhost:8080
 
 ### 4. Authentication
 
@@ -657,16 +657,12 @@ The model is evaluated using:
 
 The application uses OpenTelemetry for observability, sending traces, metrics, and logs to SigNoz. The complete SigNoz stack is included in the docker-compose.yml.
 
-### Running with SigNoz
+### Running the Stack
 
-Start the full stack with observability:
+Start all services (app + SigNoz):
 
 ```bash
-# Start app + SigNoz stack
-docker-compose --profile signoz up -d
-
-# Or start only the app (without SigNoz)
-docker-compose up -d app
+docker-compose up -d
 ```
 
 ### Access Points

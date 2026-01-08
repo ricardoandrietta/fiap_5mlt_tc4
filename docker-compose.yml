@@ -6,7 +6,7 @@ x-logging: &default-logging
 x-clickhouse-defaults: &clickhouse-defaults
   restart: unless-stopped
   logging: *default-logging
-  image: clickhouse/clickhouse-server:24.1.2-alpine
+  image: clickhouse/clickhouse-server:24.8.5-alpine
   tty: true
   healthcheck:
     test: ["CMD", "wget", "--spider", "-q", "0.0.0.0:8123/ping"]
@@ -53,6 +53,9 @@ services:
     networks:
       - app-network
     restart: unless-stopped
+    depends_on:
+      signoz-otel-collector:
+        condition: service_started
 
   # Jupyter Notebook for development
   jupyter:
@@ -78,19 +81,18 @@ services:
   # SigNoz Observability Stack
   # =============================================================================
 
-  # Zookeeper for ClickHouse coordination
+  # Zookeeper for ClickHouse (required by SigNoz schema migrator)
   signoz-zookeeper:
-    image: bitnami/zookeeper:3.7.1
+    image: zookeeper:3.9
     container_name: signoz-zookeeper
     restart: unless-stopped
     logging: *default-logging
-    user: root
     volumes:
-      - signoz-zookeeper-data:/bitnami/zookeeper
+      - signoz-zookeeper-data:/data
+      - signoz-zookeeper-datalog:/datalog
     environment:
-      - ZOO_SERVER_ID=1
-      - ALLOW_ANONYMOUS_LOGIN=yes
-      - ZOO_AUTOPURGE_INTERVAL=1
+      - ZOO_MY_ID=1
+      - ZOO_4LW_COMMANDS_WHITELIST=ruok,stat
     healthcheck:
       test: ["CMD-SHELL", "echo ruok | nc localhost 2181 | grep imok"]
       interval: 30s
@@ -98,7 +100,6 @@ services:
       retries: 3
     networks:
       - app-network
-    profiles: ["signoz"]
 
   # Initialize ClickHouse with histogram binary
   signoz-init-clickhouse:
@@ -121,7 +122,6 @@ services:
       - ./signoz/clickhouse/user_scripts:/var/lib/clickhouse/user_scripts/
     networks:
       - app-network
-    profiles: ["signoz"]
 
   # ClickHouse database for SigNoz
   signoz-clickhouse:
@@ -143,11 +143,10 @@ services:
       - CLICKHOUSE_SKIP_USER_SETUP=1
     networks:
       - app-network
-    profiles: ["signoz"]
 
   # Schema migrator (sync)
   signoz-schema-migrator-sync:
-    image: signoz/signoz-schema-migrator:${SIGNOZ_OTELCOL_TAG:-v0.111.0}
+    image: signoz/signoz-schema-migrator:${SIGNOZ_OTELCOL_TAG:-v0.129.8}
     container_name: signoz-schema-migrator-sync
     restart: on-failure
     logging: *default-logging
@@ -160,11 +159,10 @@ services:
         condition: service_healthy
     networks:
       - app-network
-    profiles: ["signoz"]
 
   # Schema migrator (async)
   signoz-schema-migrator-async:
-    image: signoz/signoz-schema-migrator:${SIGNOZ_OTELCOL_TAG:-v0.111.0}
+    image: signoz/signoz-schema-migrator:${SIGNOZ_OTELCOL_TAG:-v0.129.8}
     container_name: signoz-schema-migrator-async
     restart: on-failure
     logging: *default-logging
@@ -179,11 +177,10 @@ services:
         condition: service_completed_successfully
     networks:
       - app-network
-    profiles: ["signoz"]
 
   # SigNoz Query Service and UI
   signoz:
-    image: signoz/signoz:${SIGNOZ_VERSION:-v0.55.0}
+    image: signoz/signoz:${SIGNOZ_VERSION:-v0.101.0}
     container_name: signoz
     restart: unless-stopped
     logging: *default-logging
@@ -216,22 +213,18 @@ services:
         condition: service_completed_successfully
     networks:
       - app-network
-    profiles: ["signoz"]
 
   # OpenTelemetry Collector
   signoz-otel-collector:
-    image: signoz/signoz-otel-collector:${SIGNOZ_OTELCOL_TAG:-v0.111.0}
+    image: signoz/signoz-otel-collector:${SIGNOZ_OTELCOL_TAG:-v0.129.8}
     container_name: signoz-otel-collector
     restart: unless-stopped
     logging: *default-logging
     command:
       - --config=/etc/otel-collector-config.yaml
-      - --manager-config=/etc/manager-config.yaml
-      - --copy-path=/var/tmp/collector-config.yaml
       - --feature-gates=-pkg.translator.prometheus.NormalizeName
     volumes:
       - ./signoz/otel-collector-config.yaml:/etc/otel-collector-config.yaml
-      - ./signoz/otel-collector-opamp-config.yaml:/etc/manager-config.yaml
     environment:
       - OTEL_RESOURCE_ATTRIBUTES=host.name=signoz-host,os.type=linux
       - LOW_CARDINAL_EXCEPTION_GROUPING=false
@@ -243,10 +236,10 @@ services:
         condition: service_healthy
     networks:
       - app-network
-    profiles: ["signoz"]
 
 volumes:
   signoz-zookeeper-data:
+  signoz-zookeeper-datalog:
   signoz-clickhouse-data:
   signoz-sqlite-data:
 
