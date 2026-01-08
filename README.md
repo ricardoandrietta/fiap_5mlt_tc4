@@ -14,7 +14,7 @@ This project implements a complete machine learning pipeline for predicting stoc
 - **LSTM Model**: PyTorch-based neural network for time series prediction
 - **REST API**: FastAPI application with Swagger docs for predictions and training
 - **Model Training**: API endpoints for training new models with progress monitoring and smart data reuse
-- **Monitoring**: Prometheus + Grafana for performance tracking
+- **Observability**: SigNoz for distributed tracing, metrics, and logs
 - **MLflow**: Experiment tracking and model versioning
 
 ---
@@ -110,8 +110,7 @@ print(f'Training complete! Best val loss: {result.best_val_loss:.6f}')
 
 - **API**: http://localhost:8000
 - **Swagger Docs**: http://localhost:8000/docs
-- **Grafana**: http://localhost:3000 (admin/admin)
-- **Prometheus**: http://localhost:9090
+- **SigNoz**: http://localhost:8080 (for traces, metrics, and logs)
 
 ### 4. Authentication
 
@@ -544,13 +543,9 @@ fiap_5mlt_tc4/
 │   ├── models/                   # Saved models and preprocessors
 │   ├── processed/                # Intermediate processed data
 │   └── raw/                      # Raw collected CSV data
-├── monitoring/                   # Monitoring and observability
-│   ├── grafana/
-│   │   ├── dashboards/
-│   │   │   └── dashboard.yml     # Grafana dashboard configuration
-│   │   └── datasources/
-│   │       └── prometheus.yml    # Prometheus datasource config
-│   └── prometheus.yml            # Prometheus configuration
+├── resources/                    # Postman collections and environments
+│   ├── FIAP Deep Learning.postman_collection.json
+│   └── FIAP-Local.postman_environment.json
 ├── tests/                        # Test suite
 │   ├── conftest.py               # Test configuration and fixtures
 │   └── unit/                     # Unit tests
@@ -652,25 +647,46 @@ The model is evaluated using:
 
 ---
 
-## 🔍 Monitoring
+## 🔍 Observability with SigNoz
 
-### Prometheus Metrics
+The application uses OpenTelemetry for observability, sending traces, metrics, and logs to SigNoz.
 
+### Setup SigNoz
+
+1. **Install SigNoz** (if not already running):
+```bash
+git clone -b main https://github.com/SigNoz/signoz.git && cd signoz/deploy/
+./install.sh
+```
+
+2. **Configure the application**:
+The application is pre-configured to send telemetry to `http://host.docker.internal:4318`.
+If SigNoz is running elsewhere, set the environment variable:
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://your-signoz-host:4318
+```
+
+3. **Access SigNoz UI**: http://localhost:8080
+
+### Available Telemetry
+
+**Traces:**
+- HTTP request traces with timing and status
+- Database queries and external API calls
+- Training pipeline execution
+
+**Metrics (via OpenTelemetry):**
 - `http_requests_total` - Total HTTP requests
 - `http_request_duration_seconds` - Request latency
 - `predictions_total` - Total predictions made
 - `prediction_duration_seconds` - Prediction latency
-- `model_loaded` - Model load status
+- `training_jobs_total` - Training jobs initiated
+- `training_duration_seconds` - Training duration
 
-### Grafana Dashboard
-
-Access Grafana at http://localhost:3000 with credentials `admin/admin`.
-
-Pre-configured dashboards include:
-- API Request Rate
-- Prediction Latency
-- Error Rate
-- System Resources
+**Logs:**
+- Application logs with structured context
+- Training progress logs
+- Error and exception logs
 
 ---
 
@@ -742,7 +758,7 @@ The test suite covers all modular components with comprehensive unit tests:
 | Experiment Tracking | MLflow |
 | Visualization | Matplotlib, Seaborn, Plotly |
 | Data Source | yfinance |
-| Monitoring | Prometheus + Grafana |
+| Observability | SigNoz (OpenTelemetry) |
 | Containerization | Docker + Docker Compose |
 
 ---
