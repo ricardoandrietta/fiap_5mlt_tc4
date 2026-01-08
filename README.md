@@ -106,11 +106,11 @@ print(f'Training complete! Best val loss: {result.best_val_loss:.6f}')
 "
 ```
 
-### 3. Access the API
+### 3. Access the Services
 
 - **API**: http://localhost:8000
 - **Swagger Docs**: http://localhost:8000/docs
-- **SigNoz**: http://localhost:8080 (for traces, metrics, and logs)
+- **SigNoz** (if running with `--profile signoz`): http://localhost:8080
 
 ### 4. Authentication
 
@@ -546,6 +546,12 @@ fiap_5mlt_tc4/
 ├── resources/                    # Postman collections and environments
 │   ├── FIAP Deep Learning.postman_collection.json
 │   └── FIAP-Local.postman_environment.json
+├── signoz/                       # SigNoz observability configuration
+│   ├── clickhouse/               # ClickHouse configuration files
+│   ├── dashboards/               # Custom SigNoz dashboards
+│   ├── otel-collector-config.yaml
+│   ├── otel-collector-opamp-config.yaml
+│   └── prometheus.yml
 ├── tests/                        # Test suite
 │   ├── conftest.py               # Test configuration and fixtures
 │   └── unit/                     # Unit tests
@@ -649,24 +655,35 @@ The model is evaluated using:
 
 ## 🔍 Observability with SigNoz
 
-The application uses OpenTelemetry for observability, sending traces, metrics, and logs to SigNoz.
+The application uses OpenTelemetry for observability, sending traces, metrics, and logs to SigNoz. The complete SigNoz stack is included in the docker-compose.yml.
 
-### Setup SigNoz
+### Running with SigNoz
 
-1. **Install SigNoz** (if not already running):
+Start the full stack with observability:
+
 ```bash
-git clone -b main https://github.com/SigNoz/signoz.git && cd signoz/deploy/
-./install.sh
+# Start app + SigNoz stack
+docker-compose --profile signoz up -d
+
+# Or start only the app (without SigNoz)
+docker-compose up -d app
 ```
 
-2. **Configure the application**:
-The application is pre-configured to send telemetry to `http://host.docker.internal:4318`.
-If SigNoz is running elsewhere, set the environment variable:
-```bash
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://your-signoz-host:4318
-```
+### Access Points
 
-3. **Access SigNoz UI**: http://localhost:8080
+- **API**: http://localhost:8000
+- **SigNoz UI**: http://localhost:8080
+- **OTEL Collector gRPC**: localhost:4317
+- **OTEL Collector HTTP**: localhost:4318
+
+### SigNoz Stack Components
+
+| Service | Description |
+|---------|-------------|
+| `signoz` | SigNoz Query Service and UI |
+| `signoz-otel-collector` | OpenTelemetry Collector |
+| `signoz-clickhouse` | ClickHouse database for traces/metrics/logs |
+| `signoz-zookeeper` | Coordination service for ClickHouse |
 
 ### Available Telemetry
 
@@ -687,6 +704,15 @@ export OTEL_EXPORTER_OTLP_ENDPOINT=http://your-signoz-host:4318
 - Application logs with structured context
 - Training progress logs
 - Error and exception logs
+
+### Customizing OTEL Endpoint
+
+To use an external SigNoz instance instead of the bundled one:
+
+```bash
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://your-signoz-host:4318
+docker-compose up -d app
+```
 
 ---
 

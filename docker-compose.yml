@@ -1,5 +1,28 @@
+x-logging: &default-logging
+  options:
+    max-size: 50m
+    max-file: "3"
+
+x-clickhouse-defaults: &clickhouse-defaults
+  restart: unless-stopped
+  logging: *default-logging
+  image: clickhouse/clickhouse-server:24.1.2-alpine
+  tty: true
+  healthcheck:
+    test: ["CMD", "wget", "--spider", "-q", "0.0.0.0:8123/ping"]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+  ulimits:
+    nproc: 65535
+    nofile:
+      soft: 262144
+      hard: 262144
+
 services:
-  # Main application service
+  # =============================================================================
+  # LSTM Stock Predictor Application
+  # =============================================================================
   app:
     build: .
     container_name: lstm-stock-predictor
@@ -23,7 +46,7 @@ services:
       # OpenTelemetry configuration for SigNoz
       - OTEL_SERVICE_NAME=lstm-stock-predictor
       - OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
-      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://host.docker.internal:4318}
+      - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://signoz-otel-collector:4318}
       - OTEL_LOG_LEVEL=info
     command: >
       opentelemetry-instrument uvicorn api.app:app --host 0.0.0.0 --port 8000 --reload
@@ -50,6 +73,182 @@ services:
     networks:
       - app-network
     restart: unless-stopped
+
+  # =============================================================================
+  # SigNoz Observability Stack
+  # =============================================================================
+
+  # Zookeeper for ClickHouse coordination
+  signoz-zookeeper:
+    image: bitnami/zookeeper:3.7.1
+    container_name: signoz-zookeeper
+    restart: unless-stopped
+    logging: *default-logging
+    user: root
+    volumes:
+      - signoz-zookeeper-data:/bitnami/zookeeper
+    environment:
+      - ZOO_SERVER_ID=1
+      - ALLOW_ANONYMOUS_LOGIN=yes
+      - ZOO_AUTOPURGE_INTERVAL=1
+    healthcheck:
+      test: ["CMD-SHELL", "echo ruok | nc localhost 2181 | grep imok"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks:
+      - app-network
+    profiles: ["signoz"]
+
+  # Initialize ClickHouse with histogram binary
+  signoz-init-clickhouse:
+    <<: *clickhouse-defaults
+    container_name: signoz-init-clickhouse
+    command:
+      - bash
+      - -c
+      - |
+        version="v0.0.1"
+        node_os=$$(uname -s | tr '[:upper:]' '[:lower:]')
+        node_arch=$$(uname -m | sed s/aarch64/arm64/ | sed s/x86_64/amd64/)
+        echo "Fetching histogram-binary for $${node_os}/$${node_arch}"
+        cd /tmp
+        wget -O histogram-quantile.tar.gz "https://github.com/SigNoz/signoz/releases/download/histogram-quantile%2F$${version}/histogram-quantile_$${node_os}_$${node_arch}.tar.gz"
+        tar -xvzf histogram-quantile.tar.gz
+        mv histogram-quantile /var/lib/clickhouse/user_scripts/histogramQuantile
+    restart: on-failure
+    volumes:
+      - ./signoz/clickhouse/user_scripts:/var/lib/clickhouse/user_scripts/
+    networks:
+      - app-network
+    profiles: ["signoz"]
+
+  # ClickHouse database for SigNoz
+  signoz-clickhouse:
+    <<: *clickhouse-defaults
+    container_name: signoz-clickhouse
+    depends_on:
+      signoz-init-clickhouse:
+        condition: service_completed_successfully
+      signoz-zookeeper:
+        condition: service_healthy
+    volumes:
+      - ./signoz/clickhouse/config.xml:/etc/clickhouse-server/config.xml
+      - ./signoz/clickhouse/users.xml:/etc/clickhouse-server/users.xml
+      - ./signoz/clickhouse/custom-function.xml:/etc/clickhouse-server/custom-function.xml
+      - ./signoz/clickhouse/user_scripts:/var/lib/clickhouse/user_scripts/
+      - ./signoz/clickhouse/cluster.xml:/etc/clickhouse-server/config.d/cluster.xml
+      - signoz-clickhouse-data:/var/lib/clickhouse/
+    environment:
+      - CLICKHOUSE_SKIP_USER_SETUP=1
+    networks:
+      - app-network
+    profiles: ["signoz"]
+
+  # Schema migrator (sync)
+  signoz-schema-migrator-sync:
+    image: signoz/signoz-schema-migrator:${SIGNOZ_OTELCOL_TAG:-v0.111.0}
+    container_name: signoz-schema-migrator-sync
+    restart: on-failure
+    logging: *default-logging
+    command:
+      - sync
+      - --dsn=tcp://signoz-clickhouse:9000
+      - --up=
+    depends_on:
+      signoz-clickhouse:
+        condition: service_healthy
+    networks:
+      - app-network
+    profiles: ["signoz"]
+
+  # Schema migrator (async)
+  signoz-schema-migrator-async:
+    image: signoz/signoz-schema-migrator:${SIGNOZ_OTELCOL_TAG:-v0.111.0}
+    container_name: signoz-schema-migrator-async
+    restart: on-failure
+    logging: *default-logging
+    command:
+      - async
+      - --dsn=tcp://signoz-clickhouse:9000
+      - --up=
+    depends_on:
+      signoz-clickhouse:
+        condition: service_healthy
+      signoz-schema-migrator-sync:
+        condition: service_completed_successfully
+    networks:
+      - app-network
+    profiles: ["signoz"]
+
+  # SigNoz Query Service and UI
+  signoz:
+    image: signoz/signoz:${SIGNOZ_VERSION:-v0.55.0}
+    container_name: signoz
+    restart: unless-stopped
+    logging: *default-logging
+    command:
+      - --config=/root/config/prometheus.yml
+    ports:
+      - "8080:8080"  # SigNoz UI
+    volumes:
+      - ./signoz/prometheus.yml:/root/config/prometheus.yml
+      - ./signoz/dashboards:/root/config/dashboards
+      - signoz-sqlite-data:/var/lib/signoz/
+    environment:
+      - SIGNOZ_ALERTMANAGER_PROVIDER=signoz
+      - SIGNOZ_TELEMETRYSTORE_CLICKHOUSE_DSN=tcp://signoz-clickhouse:9000
+      - SIGNOZ_SQLSTORE_SQLITE_PATH=/var/lib/signoz/signoz.db
+      - DASHBOARDS_PATH=/root/config/dashboards
+      - STORAGE=clickhouse
+      - GODEBUG=netdns=go
+      - TELEMETRY_ENABLED=true
+      - DEPLOYMENT_TYPE=docker-standalone-amd
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "localhost:8080/api/v1/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      signoz-clickhouse:
+        condition: service_healthy
+      signoz-schema-migrator-sync:
+        condition: service_completed_successfully
+    networks:
+      - app-network
+    profiles: ["signoz"]
+
+  # OpenTelemetry Collector
+  signoz-otel-collector:
+    image: signoz/signoz-otel-collector:${SIGNOZ_OTELCOL_TAG:-v0.111.0}
+    container_name: signoz-otel-collector
+    restart: unless-stopped
+    logging: *default-logging
+    command:
+      - --config=/etc/otel-collector-config.yaml
+      - --manager-config=/etc/manager-config.yaml
+      - --copy-path=/var/tmp/collector-config.yaml
+      - --feature-gates=-pkg.translator.prometheus.NormalizeName
+    volumes:
+      - ./signoz/otel-collector-config.yaml:/etc/otel-collector-config.yaml
+      - ./signoz/otel-collector-opamp-config.yaml:/etc/manager-config.yaml
+    environment:
+      - OTEL_RESOURCE_ATTRIBUTES=host.name=signoz-host,os.type=linux
+      - LOW_CARDINAL_EXCEPTION_GROUPING=false
+    ports:
+      - "4317:4317"  # OTLP gRPC receiver
+      - "4318:4318"  # OTLP HTTP receiver
+    depends_on:
+      signoz:
+        condition: service_healthy
+    networks:
+      - app-network
+    profiles: ["signoz"]
+
+volumes:
+  signoz-zookeeper-data:
+  signoz-clickhouse-data:
+  signoz-sqlite-data:
 
 networks:
   app-network:
