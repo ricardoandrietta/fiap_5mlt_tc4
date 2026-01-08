@@ -552,6 +552,12 @@ fiap_5mlt_tc4/
 │   ├── otel-collector-config.yaml
 │   ├── otel-collector-opamp-config.yaml
 │   └── prometheus.yml
+├── terraform/                    # Infrastructure as Code (Digital Ocean)
+│   ├── main.tf                   # Main resources (Droplet, Firewall)
+│   ├── variables.tf              # Input variables
+│   ├── outputs.tf                # Output values
+│   ├── providers.tf              # Provider configuration
+│   └── terraform.tfvars.example  # Example variables file
 ├── tests/                        # Test suite
 │   ├── conftest.py               # Test configuration and fixtures
 │   └── unit/                     # Unit tests

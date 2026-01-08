@@ -1,0 +1,74 @@
+# =============================================================================
+# Digital Ocean Terraform Configuration
+# =============================================================================
+# Copy this file to terraform.tfvars and fill in your values
+# DO NOT commit terraform.tfvars to version control!
+# =============================================================================
+
+# Digital Ocean API Token (required)
+# Get it from: https://cloud.digitalocean.com/account/api/tokens
+do_token = "dop_v1_your_token_here"
+
+# =============================================================================
+# Droplet Configuration
+# =============================================================================
+
+# Name of the Droplet
+droplet_name = "lstm-stock-predictor"
+
+# Region (see available regions: doctl compute region list)
+# Common options: nyc1, nyc3, sfo3, ams3, sgp1, lon1, fra1
+region = "nyc1"
+
+# Droplet size (see sizes: doctl compute size list)
+# Recommended for this app:
+# - s-2vcpu-4gb  ($24/month) - Good for development/testing
+# - s-4vcpu-8gb  ($48/month) - Better for production
+# - s-8vcpu-16gb ($96/month) - For heavy training workloads
+size = "s-2vcpu-4gb"
+
+# Operating System image
+image = "ubuntu-24-04-x64"
+
+# =============================================================================
+# SSH Configuration
+# =============================================================================
+
+# Option 1: Use existing SSH key in Digital Ocean
+# ssh_key_name = "my-existing-key"
+
+# Option 2: Upload SSH key from local file (default)
+ssh_public_key_path = "~/.ssh/id_rsa.pub"
+
+# =============================================================================
+# Optional Features
+# =============================================================================
+
+# Enable Digital Ocean monitoring agent
+enable_monitoring = true
+
+# Enable weekly backups (adds 20% to monthly cost)
+enable_backups = false
+
+# Enable IPv6
+enable_ipv6 = true
+
+# Domain name (leave empty if not using custom domain)
+# If set, a reserved IP will be created
+app_domain = ""
+
+# =============================================================================
+# Security
+# =============================================================================
+
+# IPs allowed to SSH (CIDR notation)
+# Restrict to your IP for better security
+# Example: ["YOUR_IP/32"]
+allowed_ssh_ips = ["0.0.0.0/0"]
+
+# =============================================================================
+# Tags and Environment
+# =============================================================================
+
+tags        = ["lstm-stock-predictor", "fiap", "ml"]
+environment = "production"
