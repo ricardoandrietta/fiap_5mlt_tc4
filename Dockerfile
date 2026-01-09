@@ -1,5 +1,6 @@
 # Use Python 3.11 slim image for smaller size
-FROM python:3.11-slim
+# Specify platform for multi-arch support
+FROM --platform=linux/amd64 python:3.11-slim
 
 # Set working directory
 WORKDIR /app
@@ -36,11 +37,11 @@ COPY . .
 RUN mkdir -p data/raw data/processed data/models logs
 
 # Expose port for FastAPI
-EXPOSE 8000
+EXPOSE 80
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()"
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:80/api/v1/health').read()"
 
-# Default command
-CMD ["opentelemetry-instrument", "uvicorn", "api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+# Default command (production uses port 80)
+CMD ["opentelemetry-instrument", "uvicorn", "api.app:app", "--host", "0.0.0.0", "--port", "80"]
