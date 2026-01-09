@@ -474,23 +474,27 @@ fiap_5mlt_tc4/
 ├── api/                          # API layer (FastAPI)
 │   ├── app.py                    # FastAPI application entry point
 │   ├── core/                     # Core utilities
+│   │   ├── __init__.py
 │   │   ├── config.py             # Centralized configuration
 │   │   ├── dependencies.py       # FastAPI dependencies (auth)
 │   │   ├── metrics.py            # Prometheus metrics
 │   │   └── state.py              # Global state management
 │   ├── routes/                   # API route modules
+│   │   ├── __init__.py
 │   │   ├── auth.py               # Authentication endpoints
 │   │   ├── data.py               # Data collection endpoints
 │   │   ├── health.py             # Health check endpoints
 │   │   ├── prediction.py         # Prediction endpoints
 │   │   └── training.py           # Training endpoints
 │   ├── schemas/                  # Pydantic schemas
+│   │   ├── __init__.py
 │   │   ├── auth.py               # Authentication models
 │   │   ├── data.py               # Data collection models
 │   │   ├── health.py             # Health check models
 │   │   ├── prediction.py         # Prediction models
 │   │   └── training.py           # Training models
 │   └── services/                 # Business logic services
+│       ├── __init__.py
 │       └── auth.py               # Authentication service
 ├── src/                          # Main source code (modular architecture)
 │   ├── __init__.py               # Package initialization with logging
@@ -500,6 +504,7 @@ fiap_5mlt_tc4/
 │   │   ├── collector.py          # Main data collection orchestrator
 │   │   ├── config.py             # Configuration classes
 │   │   ├── dto.py                # Data transfer objects
+│   │   ├── exceptions.py         # Data collection exceptions
 │   │   └── providers/            # Data provider implementations
 │   │       ├── __init__.py
 │   │       ├── base.py           # Base provider interface
@@ -536,28 +541,32 @@ fiap_5mlt_tc4/
 │       │   ├── mlflow_tracker.py # MLflow tracking
 │       │   └── noop_tracker.py   # No-op tracker for testing
 │       └── trainer.py            # Main training orchestrator
-├── notebooks/
-│   └── exploration.ipynb         # Interactive development notebook
 ├── data/                         # Data directory
-│   ├── cache/                    # Cached processed data (parquet files)
-│   ├── models/                   # Saved models and preprocessors
-│   ├── processed/                # Intermediate processed data
-│   └── raw/                      # Raw collected CSV data
+│   ├── models/                   # Saved models and preprocessors (.gitkeep)
+│   ├── processed/                # Intermediate processed data (.gitkeep)
+│   └── raw/                      # Raw collected CSV data (.gitkeep)
 ├── resources/                    # Postman collections and environments
 │   ├── FIAP Deep Learning.postman_collection.json
-│   └── FIAP-Local.postman_environment.json
+│   ├── FIAP-Local.postman_environment.json
+│   └── terraform/                # Infrastructure as Code (Digital Ocean)
+│       ├── .gitignore            # Terraform git ignore rules
+│       ├── main.tf               # Main resources (Droplet, Firewall)
+│       ├── outputs.tf            # Output values
+│       ├── providers.tf          # Provider configuration
+│       ├── README.md             # Terraform documentation
+│       ├── terraform.tfvars.example  # Example variables file
+│       └── variables.tf          # Input variables
 ├── signoz/                       # SigNoz observability configuration
 │   ├── clickhouse/               # ClickHouse configuration files
-│   ├── dashboards/               # Custom SigNoz dashboards
+│   │   ├── cluster.xml
+│   │   ├── config.xml
+│   │   ├── custom-function.xml
+│   │   ├── users.xml
+│   │   └── user_scripts/         # ClickHouse user scripts
+│   │       └── histogramQuantile
 │   ├── otel-collector-config.yaml
 │   ├── otel-collector-opamp-config.yaml
 │   └── prometheus.yml
-├── terraform/                    # Infrastructure as Code (Digital Ocean)
-│   ├── main.tf                   # Main resources (Droplet, Firewall)
-│   ├── variables.tf              # Input variables
-│   ├── outputs.tf                # Output values
-│   ├── providers.tf              # Provider configuration
-│   └── terraform.tfvars.example  # Example variables file
 ├── tests/                        # Test suite
 │   ├── conftest.py               # Test configuration and fixtures
 │   └── unit/                     # Unit tests
@@ -565,15 +574,22 @@ fiap_5mlt_tc4/
 │       ├── test_models.py
 │       ├── test_preprocessing.py
 │       └── test_training.py
-├── logs/                         # Application logs
+├── logs/                         # Application logs (.gitkeep)
+├── .env.example                  # Environment variables example
+├── .gitignore                    # Git ignore rules
 ├── CONTRIBUTING.md               # Contribution guidelines
+├── LICENSE                       # Project license
 ├── SECURITY.md                   # Security policy and guidelines
 ├── pytest.ini                    # Pytest configuration
 ├── docker-compose.yml            # Multi-container setup
 ├── Dockerfile                    # Docker image definition
 ├── requirements.txt              # All dependencies
 ├── requirements-api.txt          # API runtime dependencies
-└── requirements-train.txt        # Training dependencies
+├── requirements-train.txt        # Training dependencies
+├── test_activation.py            # Activation function tests
+├── test_model_registry.py        # Model registry tests
+├── test_openapi_schema.py        # OpenAPI schema tests
+└── validate_preprocessing.py     # Preprocessing validation script
 ```
 
 ---

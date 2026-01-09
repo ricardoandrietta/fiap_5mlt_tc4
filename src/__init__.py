@@ -5,7 +5,8 @@ A deep learning solution for stock price prediction using LSTM neural networks.
 """
 
 __app__ = "lstm-stock-predictor"
-__author__ = "FIAP - Tech Challenge Phase 4"
+__app_name__ = "LSTM Stock Price Predictor"
+__author__ = "Ricardo Mendes and Rodrigo Zanel"
 __version__ = "1.0.0"
 
 import logging
