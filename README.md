@@ -782,6 +782,61 @@ docker-compose up -d app
 
 ---
 
+## 🏗️ Infrastructure as Code (Terraform)
+
+The project includes Terraform scripts for provisioning infrastructure on Digital Ocean.
+
+### Quick Deploy
+
+```bash
+cd resources/terraform
+
+# Configure your Digital Ocean token
+cp terraform.tfvars.example terraform.tfvars
+# Edit terraform.tfvars with your DO API token
+
+# Initialize and apply
+terraform init
+terraform plan
+terraform apply
+```
+
+### Resources Provisioned
+
+| Resource | Description |
+|----------|-------------|
+| **Droplet** | Ubuntu 24.04 VM with Docker pre-installed |
+| **Firewall** | Rules for SSH, HTTP/S, API (8000), SigNoz (8080) |
+| **SSH Key** | Managed SSH key for secure access |
+| **Project** | Organization in Digital Ocean console |
+
+### Recommended Droplet Sizes
+
+| Size | vCPUs | RAM | Price | Use Case |
+|------|-------|-----|-------|----------|
+| `s-2vcpu-4gb` | 2 | 4GB | $24/mo | Development / Testing |
+| `s-4vcpu-8gb` | 4 | 8GB | $48/mo | Production |
+| `s-8vcpu-16gb` | 8 | 16GB | $96/mo | Heavy training workloads |
+
+### Post-Deployment
+
+After `terraform apply`:
+
+```bash
+# SSH into the server
+ssh root@$(terraform output -raw droplet_ip)
+
+# Clone and start the application
+cd /opt/lstm-stock-predictor
+git clone <your-repo-url> .
+cp .env.example .env
+docker compose up -d
+```
+
+For detailed instructions, see [`resources/terraform/README.md`](resources/terraform/README.md).
+
+---
+
 ## 🧪 Testing
 
 ```bash
