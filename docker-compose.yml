@@ -202,7 +202,7 @@ services:
       - TELEMETRY_ENABLED=true
       - DEPLOYMENT_TYPE=docker-standalone-amd
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "localhost:80/api/v1/health"]
+      test: ["CMD", "wget", "--spider", "-q", "localhost:8080/health"]
       interval: 30s
       timeout: 5s
       retries: 3
